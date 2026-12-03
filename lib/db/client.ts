@@ -2,7 +2,7 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
 
-export type DB = NodePgDatabase<typeof schema>;
+export type DB = NodePgDatabase<typeof schema> & { $client: Pool };
 
 const globalForDb = globalThis as unknown as { __kbPool?: Pool };
 

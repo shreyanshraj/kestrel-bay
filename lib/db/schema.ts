@@ -83,10 +83,16 @@ export const poLines = pgTable(
     itemCode: text("item_code").notNull(),
     orderDate: date("order_date").notNull(),
     vendorExpectedDate: date("vendor_expected_date"),
-    qtyOrdered: num("qty_ordered").notNull(),
-    qtyReceived: num("qty_received").notNull(),
-    openQty: num("open_qty").notNull(),
-    uom: text("uom").notNull(),
+    // In the item's own unit. Null when the line is in a different unit and the item has no
+    // case weight: the line isn't counted, and an open one should be flagged on the item.
+    qtyOrdered: num("qty_ordered"),
+    qtyReceived: num("qty_received"),
+    openQty: num("open_qty"),
+    uom: text("uom").notNull(), // the item's unit
+    // As BlueTide recorded it, e.g. 900 LB for a line stored as 90 cases.
+    rawQtyOrdered: num("raw_qty_ordered").notNull(),
+    rawQtyReceived: num("raw_qty_received").notNull(),
+    rawUom: text("raw_uom").notNull(),
     status: text("status").notNull(),
     containerNo: text("container_no"),
   },
