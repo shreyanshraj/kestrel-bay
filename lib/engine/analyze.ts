@@ -7,7 +7,7 @@ import { baselineWeekly, makeForecast, seasonalFactors, type Forecast, type Item
 import { arrivalsFrom, bookedFrom, poView, type Arrival, type Booked, type PoView } from "./orders";
 import { project, type Projection } from "./projection";
 import { returnsFor, type ReturnsResult } from "./returns";
-import { judgeStatus, type OrderStatus, type StatusResult } from "./status";
+import { judgeStatus, type StatusResult } from "./status";
 import { sellablePool, stockSummary, type PoolLot, type StockSummary } from "./stock";
 import { stuckStock, type StuckResult } from "./stuck";
 import type { EExpectedOrder, EItem, ELot, EManualOrder, EngineInput, EPo, ESale } from "./types";
@@ -159,7 +159,7 @@ export type ItemAnalysis = {
   status: StatusResult;
   primary: PrimaryStatus;
   /** Order line shown on the row: for now/soon, and for short items that also need an order. */
-  order: OrderStatus | null;
+  order: "now" | "soon" | null;
   pos: PoView[];
   latePos: PoView[];
   unconvertedOpenPos: EPo[];
@@ -199,7 +199,7 @@ export function analyzeItem(ctx: ItemContext): ItemAnalysis {
   // The row shows an order line only for Order today / soon, and for Short items that also need
   // one. Covered-by-a-late-shipment rows show "Call supplier" instead; handled rows nothing.
   const showsOrder = primary === "short" || primary === "now" || primary === "soon";
-  const order = showsOrder && (status.order === "now" || status.order === "soon") ? status.order : null;
+  const order: ItemAnalysis["order"] = showsOrder && (status.order === "now" || status.order === "soon") ? status.order : null;
 
   return {
     code: ctx.item.code,

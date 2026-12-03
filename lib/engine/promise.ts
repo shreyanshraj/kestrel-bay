@@ -75,5 +75,5 @@ export function promiseCheck(ctx: ItemContext, qty: number, date: ISODate): Prom
   for (const l of latePos) parts.push(`A shipment of ${unit(l.qty)} is late, with no date from the supplier.`);
   parts.push("Pricing isn't included.");
 
-  return { answer, free, fullQtyDate, newOrderArrives, latePos, message: parts.join(" ") };
+  return { answer, free: Math.round(free * 10) / 10, fullQtyDate, newOrderArrives, latePos, message: parts.join(" ") };
 }

@@ -463,3 +463,12 @@ describe("promise check", () => {
     expect(promiseCheck(ctx, 10, addDays(ASOF, 105)).answer).toBeDefined();
   });
 });
+
+describe("snooze dates", () => {
+  it("next Monday is always 1–7 days ahead", async () => {
+    const { snoozeOptions } = await import("@/lib/views/rows");
+    expect(snoozeOptions("2026-11-16").nextMonday).toBe("2026-11-23"); // a Monday → the one after
+    expect(snoozeOptions("2026-11-18").nextMonday).toBe("2026-11-23"); // Wednesday
+    expect(snoozeOptions("2026-11-22").nextMonday).toBe("2026-11-23"); // Sunday
+  });
+});
