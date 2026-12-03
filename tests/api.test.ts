@@ -69,7 +69,7 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
     it("has the date, KPIs and both lists", async () => {
       const d = await dashboard();
       expect(d.asOfLabel).toBe("Monday, November 16, 2026");
-      expect(d.snapshotLabel).toBe("Stock as of the Nov 15 count");
+      expect(d.snapshotLabel).toBe("Based on the stock count from Sunday, Nov 15");
       expect(d.kpis).toMatchObject({ orderToday: 2, orderSoon: 7 });
       expect(d.kpis.harbor).toMatchObject({ cases: 2095, rent: null });
       expect(d.kpis.harbor.sub).toMatch(/pallets \(assuming 60 cases each\)/);

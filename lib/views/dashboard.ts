@@ -1,17 +1,19 @@
 // The Monday screen in one object: KPI cards, the two lists, and the background panels.
 
-import { fmtLong, type ISODate } from "../dates";
+import { addDays, fmtLong, weekdayName, type ISODate } from "../dates";
+import { PROMISE_MAX_DAYS } from "../engine/promise";
 import { byUrgency, type ItemAnalysis } from "../engine/analyze";
 import type { Settings } from "../settings";
 import type { World } from "../world";
 import { dateText, money, SUPPLIER_NAMES } from "./format";
+import { notCounted, type NotCounted } from "./notCounted";
 import { needRow, stuckRow, type NeedRow, type StuckRow } from "./rows";
 
 export type Dashboard = {
   asOf: ISODate;
   /** "Monday, November 16, 2026" */
   asOfLabel: string;
-  /** "Stock as of the Nov 15 count" */
+  /** "Based on the stock count from Sunday, Nov 15" */
   snapshotLabel: string | null;
   kpis: {
     orderToday: number;
@@ -23,9 +25,13 @@ export type Dashboard = {
   stuck: StuckRow[];
   /** Suppliers with something on either list, for the filter chips. */
   suppliers: { code: string; name: string }[];
-  /** "What we left out, and why", straight from load_report. */
+  /** Late supplier orders and stock that isn't counted, for the panel under the lists. */
+  notCounted: NotCounted;
+  /** What the loader cleaned or left out, straight from load_report (not shown on the screen). */
   dataChecks: { key: string; label: string; value: number; detail: string | null }[];
   settings: Settings;
+  /** The furthest date the promise check answers for. */
+  promiseLatest: ISODate;
 };
 
 export function buildDashboard(w: World, analyses: ItemAnalysis[]): Dashboard {
@@ -53,7 +59,9 @@ export function buildDashboard(w: World, analyses: ItemAnalysis[]): Dashboard {
   return {
     asOf: w.asOf,
     asOfLabel: fmtLong(w.asOf),
-    snapshotLabel: w.snapshotDate ? `Stock as of the ${dateText(w.snapshotDate, w.asOf)} count` : null,
+    snapshotLabel: w.snapshotDate
+      ? `Based on the stock count from ${weekdayName(w.snapshotDate)}, ${dateText(w.snapshotDate, w.asOf)}`
+      : null,
     kpis: {
       orderToday: onList.filter((a) => a.order === "now" && visible(a)).length,
       orderSoon: onList.filter((a) => a.order === "soon" && visible(a)).length,
@@ -69,7 +77,10 @@ export function buildDashboard(w: World, analyses: ItemAnalysis[]): Dashboard {
     needToOrder,
     stuck,
     suppliers: [...supplierCodes].sort().map((code) => ({ code, name: SUPPLIER_NAMES[code] ?? code })),
+    notCounted: notCounted(w, analyses),
     dataChecks: w.report,
     settings: s,
+    promiseLatest: addDays(w.asOf, PROMISE_MAX_DAYS),
   };
 }
+

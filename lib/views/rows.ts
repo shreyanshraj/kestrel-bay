@@ -189,6 +189,7 @@ export type NeedRow = {
   code: string;
   name: string;
   category: string;
+  unit: "cases" | "lb";
   supplier: Supplier;
   status: PrimaryStatus;
   statusLabel: string;
@@ -203,12 +204,14 @@ export type NeedRow = {
   expectedOrders: { id: number; text: string }[];
   handled: { id: number; text: string }[];
   snoozedUntil: ISODate | null;
-  /** "Snoozed until Nov 30: hold should pass Friday" */
+  /** "Snoozed until Nov 30" */
   snoozeText: string | null;
   /** Shown before "also show covered" / "show snoozed" are ticked. */
   shownByDefault: boolean;
   /** Selling older stock: the row links to its entry under Too much, or getting old. */
   linksToStuck: boolean;
+  /** When an order placed today would land (the default date for "I've handled this"). */
+  newOrderArrives: ISODate;
 };
 
 export function needRow(a: ItemAnalysis, w: World): NeedRow {
@@ -220,6 +223,7 @@ export function needRow(a: ItemAnalysis, w: World): NeedRow {
     code: a.code,
     name: a.item.displayName,
     category: a.item.category,
+    unit: u === "LB" ? "lb" : "cases",
     supplier: supplierOf(a, w),
     status: a.primary,
     statusLabel: st.label,
@@ -256,6 +260,7 @@ export function needRow(a: ItemAnalysis, w: World): NeedRow {
     snoozeText: snoozeText(a, w),
     shownByDefault: a.primary !== "ok" && a.snoozedUntil === null,
     linksToStuck: a.primary === "older_stock",
+    newOrderArrives: a.status.earliestArrival,
   };
 }
 
@@ -276,6 +281,8 @@ export type StuckRow = {
   kind: StuckKind;
   kindLabel: string;
   tone: Tone;
+  /** The first sentence of `why`, for the row. */
+  summary: string;
   why: string;
   qty: Stat;
   expiry: Stat;
@@ -284,6 +291,7 @@ export type StuckRow = {
   harbor: { qty: number; pallets: number; rent: number | null; text: string | null };
   plan: string | null;
   flags: Flag[];
+  latestNote: { text: string; createdAt: string } | null;
 };
 
 function stuckKind(a: ItemAnalysis): StuckKind {
@@ -342,6 +350,8 @@ export function stuckRow(a: ItemAnalysis, w: World): StuckRow {
   const last = expiries[expiries.length - 1];
   const h = a.stuck.harbor;
   const weekly = a.baselineWeekly;
+  const why = stuckWhy(a, asOf);
+  const note = w.notes.find((n) => n.itemCode === a.code);
   return {
     code: a.code,
     name: a.item.displayName,
@@ -349,7 +359,8 @@ export function stuckRow(a: ItemAnalysis, w: World): StuckRow {
     kind,
     kindLabel: STUCK_KINDS[kind].label,
     tone: STUCK_KINDS[kind].tone,
-    why: stuckWhy(a, asOf),
+    summary: why.match(/^.*?\.(?=\s|$)/)?.[0] ?? why,
+    why,
     qty: {
       label: "How much",
       value: qtyText(total, u),
@@ -373,6 +384,7 @@ export function stuckRow(a: ItemAnalysis, w: World): StuckRow {
     },
     plan: w.stuckPlans.get(a.code) ?? null,
     flags: flags(a, w).filter((f) => f.kind === "high_returns"),
+    latestNote: note ? { text: note.text, createdAt: note.createdAt.toISOString() } : null,
   };
 }
 

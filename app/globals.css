@@ -4,8 +4,26 @@
   --font-sans: "Inter", system-ui, sans-serif;
   --color-bg: #f4f5f2;
   --color-ink: #17201d;
+  --color-ink-2: #3e4845;
   --color-muted: #5b6662;
+  --color-muted-2: #6b7571;
   --color-teal: #0e5a5f;
+  --color-teal-dark: #083b3e;
+  --color-teal-soft: #f3f7f6;
+  --color-line: #e1e4df;
+  --color-line-soft: #eef0ec;
+  --color-field: #cdd2cc;
+  --color-panel: #f8f9f6;
+  --color-red: #9a1c0e;
+  --color-red-soft: #fde7e4;
+  --color-amber: #7a4a00;
+  --color-amber-soft: #fff1d6;
+  --color-amber-edit: #c77700;
+  --color-green: #1e5a4e;
+  --color-green-soft: #e4f0ec;
+  --color-purple: #4a3f8c;
+  --color-purple-soft: #ece9f7;
+  --color-blue: #2d3e73;
 }
 
 body {
@@ -13,6 +31,23 @@ body {
   color: var(--color-ink);
 }
 
+a {
+  color: var(--color-teal);
+}
+
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+/* Brief highlight when a link jumps to a row in the other tab. */
+@keyframes flash {
+  from {
+    background: #ece9f7;
+  }
+  to {
+    background: transparent;
+  }
+}
+.flash {
+  animation: flash 2.4s ease-out;
 }
