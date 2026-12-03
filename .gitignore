@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules
+.next
+*.tsbuildinfo
+next-env.d.ts
+
+# Data exports (customer names, tax IDs, prices, sales history)
+*.csv
+
+# Project docs (kickoff transcript, spec, mock)
+docs/
+
+# Environment files: database URL, app password (including the example file)
+.env
+.env.*
+
+# Deploy and database links (project IDs, tokens)
+.vercel
+.neon
+
+# Personal Claude Code settings
+.claude/
+
+# Keys, logs, OS clutter
+*.pem
+*.key
+*.log
+.DS_Store
