@@ -30,6 +30,19 @@ export function realWorld(over: Partial<EngineInput> = {}): World {
     manualOrders: [],
     expectedOrders: [],
     stuckPlans: new Map(),
+    chasedAt: new Map(),
+    harborMoves: new Set(),
+    receivedLots: d.lots
+      .filter((l) => l.receivedDate !== null)
+      .map((l) => ({ itemCode: l.itemCode, lotNo: l.lotNo, qty: l.qty, receivedDate: l.receivedDate!, bucket: l.bucket })),
+    poOrdered: d.poLines.map((p) => ({
+      poNo: p.poNo,
+      vendorCode: p.vendorCode,
+      itemCode: p.itemCode,
+      orderDate: p.orderDate,
+      qtyOrdered: p.qtyOrdered,
+      status: p.status,
+    })),
   };
 }
 

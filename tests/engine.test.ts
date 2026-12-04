@@ -5,13 +5,16 @@
 import { describe, expect, it } from "vitest";
 import { addDays, type ISODate } from "@/lib/dates";
 import { analyzeItem, buildContexts, projectItem, type ItemAnalysis } from "@/lib/engine/analyze";
+import { backtest, isClose } from "@/lib/engine/accuracy";
 import { baselineWeekly, seasonalFactors, weeklyRateSkippingStockouts } from "@/lib/engine/demand";
+import { harborMove } from "@/lib/engine/harbor";
 import { project } from "@/lib/engine/projection";
 import { promiseCheck } from "@/lib/engine/promise";
 import { returnsFor } from "@/lib/engine/returns";
 import { judgeStatus, roundOrder } from "@/lib/engine/status";
 import type { EItem, ELot, EngineInput, EPo, ESale } from "@/lib/engine/types";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
+import { diffWords } from "@/lib/views/extras";
 
 const ASOF = "2026-11-16";
 const CODE = "TEST-1";
@@ -470,5 +473,76 @@ describe("snooze dates", () => {
     expect(snoozeOptions("2026-11-16").nextMonday).toBe("2026-11-23"); // a Monday → the one after
     expect(snoozeOptions("2026-11-18").nextMonday).toBe("2026-11-23"); // Wednesday
     expect(snoozeOptions("2026-11-22").nextMonday).toBe("2026-11-23"); // Sunday
+  });
+});
+
+describe("move from Harbor", () => {
+  // `near` cases in New Bedford, `harbor` at Harbor, selling 10 a day (140 in 2 weeks, 280 in 4).
+  const move = (near: number, harbor: number, over: Partial<EngineInput> = {}, asOf: ISODate = ASOF) =>
+    harborMove(run({ lots: [lot(near), lot(harbor, { location: "HCS" })], ...over }), asOf, 60);
+
+  it("move now when customers have ordered more than New Bedford and Providence hold", () => {
+    expect(move(50, 200, { sales: [...steadySales(10), openSale(100, "2026-11-18")] })).toMatchObject({ when: "now", near: 50, committed: 100 });
+  });
+
+  it("this week when the stock nearby covers less than 2 weeks (Providence counts as nearby)", () => {
+    expect(move(100, 200)?.when).toBe("this_week");
+    const a = run({ lots: [lot(60), lot(60, { location: "PVD" }), lot(200, { location: "HCS" })] });
+    expect(harborMove(a, ASOF, 60)).toMatchObject({ when: "this_week", near: 120 });
+  });
+
+  it("by a date when it covers less than 4 weeks and a season starts within 4 weeks", () => {
+    // The holidays start Dec 1. 200 cases at 10 a day last until Dec 5.
+    expect(move(200, 300)).toMatchObject({ when: "by_date", season: "holidays", byDate: "2026-12-05" });
+    // Same stock, no season coming: nothing to do.
+    expect(move(200, 300, {}, "2026-06-01")).toBeNull();
+  });
+
+  it("when there's room for a part pallet, and not otherwise", () => {
+    expect(move(1000, 30)).toMatchObject({ when: "room", pallets: 1 });
+    expect(move(1000, 200)).toBeNull();
+  });
+
+  it("leaves out stuck stock: it should be sold, not moved", () => {
+    // The Harbor lot hits its six-month line Dec 3, with 130 cases still unsold.
+    const a = run({ lots: [lot(100), lot(300, { location: "HCS", expiryDate: "2027-06-03" })] });
+    expect(a.stuck.atRiskQty).toBeGreaterThan(0);
+    expect(harborMove(a, ASOF, 60)).toBeNull();
+  });
+});
+
+describe("accuracy backtest", () => {
+  const from = addDays(ASOF, -28);
+
+  it("forecasts from the 8 weeks before Oct 19 and compares with Oct 19 – Nov 15", () => {
+    const b = backtest(
+      [item(), item({ code: "B" }), item({ code: "FRESH", isFresh: true }), item({ code: "NONE" })],
+      [
+        ...steadySales(10, 56, CODE, from),
+        ...steadySales(12, 28, CODE, ASOF),
+        { orderNo: "T1", itemCode: CODE, shipDate: addDays(ASOF, -5), qty: 500, demandFlag: "transfer" },
+        ...steadySales(10, 56, "B", from),
+        ...steadySales(8, 28, "B", ASOF),
+        ...steadySales(10, 84, "FRESH", ASOF),
+        ...steadySales(10, 56, "NONE", from),
+      ],
+      ASOF,
+    );
+    expect(b).toMatchObject({ from: "2026-10-19", baseline: ["2026-08-24", "2026-10-18"], test: ["2026-10-19", "2026-11-15"] });
+    // B: expected 70, sold 56 → 25% high. TEST: expected 70, sold 84 (the transfer doesn't count) → 16.7% low.
+    // Fresh items and items that sold nothing in the test weeks are left out.
+    expect(b.rows.map((r) => [r.code, r.expectedWeekly, r.soldWeekly])).toEqual([
+      ["B", 70, 56],
+      [CODE, 70, 84],
+    ]);
+    expect(b.rows[0].diff).toBeCloseTo(0.25);
+    expect(b.rows[1].diff).toBeCloseTo(-1 / 6);
+    expect(b.meanAbsDiff).toBeCloseTo((0.25 + 1 / 6) / 2);
+  });
+
+  it("calls within ±10% close, and words the difference", () => {
+    expect([isClose(0.1), isClose(-0.1), isClose(0.11), isClose(-0.2)]).toEqual([true, true, false, false]);
+    expect(diffWords(0.04)).toBe("forecast was 4% high");
+    expect(diffWords(-0.09)).toBe("forecast was 9% low");
   });
 });

@@ -13,7 +13,7 @@ export type World = {
   input: EngineInput;
   /** BlueTide's own item descriptions. */
   descriptions: Map<string, string>;
-  vendors: { code: string; name: string; country: string | null; email: string | null; bluetideLeadTime: string | null; isStorage: boolean }[];
+  vendors: { code: string; name: string; country: string | null; email: string | null; phone: string | null; bluetideLeadTime: string | null; isStorage: boolean }[];
   snapshotDate: ISODate | null;
   report: { key: string; label: string; value: number; detail: string | null }[];
   notes: { id: number; itemCode: string; text: string; createdAt: Date }[];
@@ -21,6 +21,14 @@ export type World = {
   manualOrders: { id: number; itemCode: string; qty: number | null; eta: ISODate; note: string | null; source: string; createdAt: Date }[];
   expectedOrders: { id: number; itemCode: string; qty: number; neededBy: ISODate; customer: string | null; createdAt: Date }[];
   stuckPlans: Map<string, StuckPlan>;
+  /** When Dana last emailed the supplier about a late PO ("I sent it"). */
+  chasedAt: Map<string, Date>;
+  /** Harbor moves Dana has planned. */
+  harborMoves: Set<string>;
+  /** Lots in the latest count with a received date, for "What changed since last Monday". */
+  receivedLots: { itemCode: string; lotNo: string; qty: number; receivedDate: ISODate; bucket: string }[];
+  /** Every PO line as ordered (any status), for "You ordered" in What changed. */
+  poOrdered: { poNo: string; vendorCode: string; itemCode: string; orderDate: ISODate; qtyOrdered: number | null; status: string }[];
 };
 
 export const STUCK_PLANS = ["discount", "move", "write_off", "leave"] as const;
@@ -56,6 +64,7 @@ export async function loadWorld(db: AnyDb, asOf: ISODate): Promise<World> {
     notes,
     plans,
     snapshot,
+    moves,
   ] = await Promise.all([
     db.select().from(t.items),
     db.select().from(t.vendors),
@@ -80,6 +89,7 @@ export async function loadWorld(db: AnyDb, asOf: ISODate): Promise<World> {
     db.select().from(t.notes).orderBy(desc(t.notes.createdAt), desc(t.notes.id)),
     db.select().from(t.stuckPlans),
     db.select({ d: max(t.lots.snapshotDate) }).from(t.lots),
+    db.select().from(t.harborMoves),
   ]);
 
   const input: EngineInput = {
@@ -136,6 +146,7 @@ export async function loadWorld(db: AnyDb, asOf: ISODate): Promise<World> {
       name: v.name,
       country: v.country,
       email: v.email,
+      phone: v.phone,
       bluetideLeadTime: v.bluetideLeadTime,
       isStorage: v.isStorage,
     })),
@@ -145,5 +156,18 @@ export async function loadWorld(db: AnyDb, asOf: ISODate): Promise<World> {
     manualOrders: manual,
     expectedOrders: expected,
     stuckPlans: new Map(plans.map((p) => [p.itemCode, oneOf(p.plan, STUCK_PLANS, "stuck plan")])),
+    chasedAt: new Map(followups.filter((f) => f.chasedAt !== null).map((f) => [f.poNo, f.chasedAt!])),
+    harborMoves: new Set(moves.filter((m) => m.planned).map((m) => m.itemCode)),
+    receivedLots: lots
+      .filter((l) => l.receivedDate !== null)
+      .map((l) => ({ itemCode: l.itemCode, lotNo: l.lotNo, qty: l.qty, receivedDate: l.receivedDate!, bucket: l.bucket })),
+    poOrdered: poLines.map((p) => ({
+      poNo: p.poNo,
+      vendorCode: p.vendorCode,
+      itemCode: p.itemCode,
+      orderDate: p.orderDate,
+      qtyOrdered: p.qtyOrdered,
+      status: p.status,
+    })),
   };
 }

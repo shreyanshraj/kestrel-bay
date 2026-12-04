@@ -122,6 +122,7 @@ function OrderView({ d, row, onStuckView, onClose }: { d: ItemDetail; row: NeedR
               altLabel="If the held stock passes its quality check"
             />
             <p className="mt-2 text-[13px] text-muted">{d.usualSales}</p>
+            {d.accuracyLine && <p className="mt-0.5 text-[13px] text-muted">{d.accuracyLine}</p>}
             {d.seasons.map((s) => (
               <p key={s} className="mt-0.5 text-[13px] text-ink-2">
                 {s}

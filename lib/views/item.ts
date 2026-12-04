@@ -8,6 +8,7 @@ import { effectiveBucket } from "../engine/stock";
 import { safetyStock } from "../engine/status";
 import type { ESale } from "../engine/types";
 import type { World } from "../world";
+import { accuracyLine } from "./extras";
 import { dateText, hasHave, isAre, leadText, LOCATION_NAMES, qtyText, unitWord, weeksText, type Tone } from "./format";
 import {
   alreadyOrderedStat,
@@ -45,6 +46,8 @@ export type ItemDetail = {
   flags: Flag[];
   stats: Stat[];
   usualSales: string;
+  /** "Forecast check, last 4 weeks: we expected 55 cases a week, you sold 57 (forecast was 4% low)." */
+  accuracyLine: string | null;
   seasons: string[];
   returns: { line: string; high: boolean; note: string } | null;
   chart: Chart;
@@ -290,6 +293,7 @@ export function itemDetail(a: ItemAnalysis, w: World, alt: Projection | null): I
     flags: flags(a, w),
     stats: [freeToSellStat(a), runsOutStat(a, asOf), alreadyOrderedStat(a, asOf), orderStat(a, asOf)],
     usualSales: `You usually sell about ${Math.round(a.baselineWeekly).toLocaleString("en-US")} ${unitWord(u)} a week (the last 8 weeks).`,
+    accuracyLine: accuracyLine(a, w),
     seasons: seasonLines(a),
     returns:
       r.returned > 0 && r.pct !== null

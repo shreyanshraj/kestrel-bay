@@ -6,6 +6,18 @@ import { byUrgency, type ItemAnalysis } from "../engine/analyze";
 import type { Settings } from "../settings";
 import type { World } from "../world";
 import { dateText, money, SUPPLIER_NAMES } from "./format";
+import {
+  accuracy,
+  changes,
+  harborMoves,
+  lateShipments,
+  orderSheet,
+  type AccuracyView,
+  type ChangesView,
+  type HarborView,
+  type LateGroup,
+  type SheetGroup,
+} from "./extras";
 import { notCounted, type NotCounted } from "./notCounted";
 import { needRow, stuckRow, type NeedRow, type StuckRow } from "./rows";
 
@@ -27,6 +39,11 @@ export type Dashboard = {
   suppliers: { code: string; name: string }[];
   /** Late supplier orders and stock that isn't counted, for the panel under the lists. */
   notCounted: NotCounted;
+  late: LateGroup[];
+  orderSheet: SheetGroup[];
+  harbor: HarborView;
+  accuracy: AccuracyView;
+  changes: ChangesView;
   /** What the loader cleaned or left out, straight from load_report (not shown on the screen). */
   dataChecks: { key: string; label: string; value: number; detail: string | null }[];
   settings: Settings;
@@ -78,6 +95,11 @@ export function buildDashboard(w: World, analyses: ItemAnalysis[]): Dashboard {
     stuck,
     suppliers: [...supplierCodes].sort().map((code) => ({ code, name: SUPPLIER_NAMES[code] ?? code })),
     notCounted: notCounted(w, analyses),
+    late: lateShipments(w, sorted),
+    orderSheet: orderSheet(w, sorted),
+    harbor: harborMoves(w, analyses),
+    accuracy: accuracy(w, analyses),
+    changes: changes(w, analyses),
     dataChecks: w.report,
     settings: s,
     promiseLatest: addDays(w.asOf, PROMISE_MAX_DAYS),

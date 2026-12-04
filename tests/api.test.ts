@@ -20,6 +20,7 @@ vi.mock("@/lib/db/client", async (importOriginal) => ({
 
 import { GET as getDashboardRoute } from "@/app/api/dashboard/route";
 import { DELETE as deleteExpected } from "@/app/api/expected-orders/[id]/route";
+import { PUT as planMove } from "@/app/api/harbor-moves/[code]/route";
 import { POST as postExpected } from "@/app/api/items/[code]/expected-orders/route";
 import { POST as postManual } from "@/app/api/items/[code]/manual-orders/route";
 import { POST as postNote } from "@/app/api/items/[code]/notes/route";
@@ -28,6 +29,8 @@ import { DELETE as unsnooze, PUT as snooze } from "@/app/api/items/[code]/snooze
 import { DELETE as unrelease, PUT as release } from "@/app/api/lots/[lotNo]/release/route";
 import { DELETE as deleteManual } from "@/app/api/manual-orders/[id]/route";
 import { DELETE as deleteNote } from "@/app/api/notes/[id]/route";
+import { DELETE as unmarkOrdered, POST as markOrdered } from "@/app/api/order-sheet/[vendor]/mark-ordered/route";
+import { PUT as followup } from "@/app/api/pos/[poNo]/followup/route";
 import { POST as promise } from "@/app/api/promise-check/route";
 import { GET as getSettings, PUT as putSettings } from "@/app/api/settings/route";
 import { PUT as putPlan } from "@/app/api/stuck/[code]/plan/route";
@@ -306,6 +309,87 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
       await json(putSettings(req("PUT", { lead_times: { BXE: 0 } }), undefined), 400);
       await json(putSettings(req("PUT", { cases_per_pallet: 2.5 }), undefined), 400);
       await json(putSettings(req("PUT", { one_off_customers: ["X"] }), undefined), 400);
+    });
+  });
+  describe("late shipment follow-ups", () => {
+    const late = async (poNo: string) => (await dashboard()).late[0].rows.find((r) => r.poNo === poNo)!;
+
+    it("still coming with a new date counts the order; clearing puts it back", async () => {
+      await json(followup(req("PUT", { status: "still_coming" }), ctx({ poNo: "po-260394" })));
+      expect(await late("PO-260394")).toMatchObject({ status: "still_coming", etaOverride: null, countedText: "Still coming, no date from supplier: not counted yet" });
+      await json(followup(req("PUT", { status: "still_coming", etaOverride: "2026-11-30" }), ctx({ poNo: "PO-260394" })));
+      const r = await late("PO-260394");
+      expect(r.etaOverride).toBe("2026-11-30");
+      expect(r.countedText).not.toBe("Not counted until you get a new date");
+      expect((await row("SHR-2125")).statusLabel).not.toBe("Covered only by a late shipment");
+      // Cancelling drops the new date.
+      await json(followup(req("PUT", { status: "cancelled" }), ctx({ poNo: "PO-260394" })));
+      expect(await late("PO-260394")).toMatchObject({ status: "cancelled", etaOverride: null });
+      expect((await dashboard()).late[0].open).toBe(2);
+      await json(followup(req("PUT", { status: null }), ctx({ poNo: "PO-260394" })));
+      expect(await late("PO-260394")).toMatchObject({ status: null, etaOverride: null });
+      expect((await row("SHR-2125")).statusLabel).toBe("Covered only by a late shipment");
+    });
+
+    it("records that Dana emailed the supplier, and can take it back", async () => {
+      await json(followup(req("PUT", { chased: true }), ctx({ poNo: "PO-260407" })));
+      expect((await dashboard()).late[0].chased).toMatch(/^You emailed them on /);
+      await json(followup(req("PUT", { chased: false }), ctx({ poNo: "PO-260407" })));
+      expect((await dashboard()).late[0].chased).toBe("Not chased yet");
+    });
+
+    it("rejects empty changes, a date on a cancelled order, and unknown orders", async () => {
+      await json(followup(req("PUT", {}), ctx({ poNo: "PO-260394" })), 400);
+      await json(followup(req("PUT", { status: "cancelled", etaOverride: "2026-11-30" }), ctx({ poNo: "PO-260394" })), 400);
+      await json(followup(req("PUT", { status: "lost at sea" }), ctx({ poNo: "PO-260394" })), 400);
+      await json(followup(req("PUT", { status: "arrived" }), ctx({ poNo: "PO-999999" })), 404);
+    });
+  });
+
+  describe("PUT /api/harbor-moves/[code]", () => {
+    it("plans a move and adds it to the running total, then un-plans it", async () => {
+      expect(await json(planMove(req("PUT", { planned: true }), ctx({ code: "crab-snw5" })))).toEqual({ itemCode: "CRAB-SNW5", planned: true });
+      let h = (await dashboard()).harbor;
+      expect(h.rows.find((r) => r.code === "CRAB-SNW5")?.planned).toBe(true);
+      expect(h.planned).toContain("70 cases");
+      await json(planMove(req("PUT", { planned: false }), ctx({ code: "CRAB-SNW5" })));
+      h = (await dashboard()).harbor;
+      expect(h.rows.every((r) => !r.planned)).toBe(true);
+      await json(planMove(req("PUT", { planned: "yes" }), ctx({ code: "CRAB-SNW5" })), 400);
+      await json(planMove(req("PUT", { planned: true }), ctx({ code: "NOPE" })), 404);
+    });
+  });
+
+  describe("order sheet: mark as ordered", () => {
+    const mnp = async () => (await dashboard()).orderSheet.find((g) => g.supplier.code === "MNP")!;
+
+    it("turns the lines into orders arriving after the supplier's lead time; undo removes them", async () => {
+      const r = await json<{ eta: string; orders: unknown[] }>(
+        markOrdered(req("POST", { lines: [{ item: "had-fil", qty: 118 }, { item: "CRAB-SNW5", qty: 200 }] }), ctx({ vendor: "mnp" })),
+      );
+      expect(r.eta).toBe("2026-11-30");
+      expect(r.orders).toHaveLength(2);
+      const g = await mnp();
+      expect(g.done).toBe(true);
+      expect(Object.fromEntries(g.lines.map((l) => [l.code, [l.statusLabel, l.ordered?.qty]]))).toEqual({
+        "CRAB-SNW5": ["Ordered", 200],
+        "HAD-FIL": ["Ordered", 118],
+      });
+      expect((await row("HAD-FIL")).status).not.toBe("soon");
+
+      expect(await json(unmarkOrdered(req("DELETE"), ctx({ vendor: "MNP" })))).toEqual({ vendor: "MNP", removed: 2 });
+      const after = await mnp();
+      expect(after.done).toBe(false);
+      expect(after.lines.every((l) => l.ordered === null)).toBe(true);
+    });
+
+    it("rejects items from another supplier, doubled items, and empty orders", async () => {
+      const e = await json<{ error: string }>(markOrdered(req("POST", { lines: [{ item: "LOB-T56", qty: 10 }] }), ctx({ vendor: "MNP" })), 400);
+      expect(e.error).toBe("Not from MNP: LOB-T56");
+      await json(markOrdered(req("POST", { lines: [{ item: "HAD-FIL", qty: 1 }, { item: "had-fil", qty: 2 }] }), ctx({ vendor: "MNP" })), 400);
+      await json(markOrdered(req("POST", { lines: [] }), ctx({ vendor: "MNP" })), 400);
+      await json(markOrdered(req("POST", { lines: [{ item: "HAD-FIL", qty: 0 }] }), ctx({ vendor: "MNP" })), 400);
+      await json(markOrdered(req("POST", { lines: [{ item: "HAD-FIL", qty: 5 }] }), ctx({ vendor: "XYZ" })), 404);
     });
   });
 });
