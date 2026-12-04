@@ -9,6 +9,31 @@ It counts only stock that can really be sold and demand that is really demand, a
 
 "Today" is fixed at **Monday, November 16, 2026** (`AS_OF_DATE`). The app never reads the computer's clock for business logic, so the numbers are the same for everyone who opens it.
 
+**Live:** https://kestrel-bay-opal.vercel.app
+**Password:** `lK9jRRwHJfDnmfKEDyWp` (the browser asks for a username too; any username works)
+
+Notes, orders placed by phone and other inputs saved on the live site are kept in its database, so please don't use it to test anything destructive.
+
+## Running it locally
+
+Needs Node 20 or later and a Postgres database (local Postgres or a free Neon project).
+
+1. `npm install`
+2. Create `.env`:
+   ```
+   DATABASE_URL=postgres://user:pass@localhost:5432/kestrel_bay
+   APP_PASSWORD=pick-anything
+   AS_OF_DATE=2026-11-16
+   ```
+3. Put the seven BlueTide exports in `data/` with their original names (`items.csv`, `vendors.csv`, `customers.csv`, `inventory_on_hand.csv`, `sales_lines.csv`, `purchase_orders.csv`, `price_list.csv`). They aren't in git because they hold customer data.
+4. `npm run db:push` creates the tables.
+5. `npm run load` cleans the exports and fills the source tables. It prints what it left out and why, and can be run again at any time: it never touches what Dana has entered.
+6. `npm run dev`, then open http://localhost:3000.
+
+`npm test` runs the unit and golden-number tests (in-memory Postgres, no database needed), and `npm run typecheck` checks the types.
+
+**Deploying:** the live site is a Vercel project with a Neon Postgres database (US East). It needs the same three variables, with `DATABASE_URL` pointing at Neon's pooled connection. The data was loaded once by running `npm run db:push` and `npm run load` with `DATABASE_URL` set to Neon's direct connection.
+
 ---
 
 ## Approach
@@ -42,7 +67,9 @@ The spec was fixed first, and the expected results in it come from that simulati
 app/            screen (server component) and API route handlers
 components/     UI
 lib/clean/      pure cleaning helpers (pack sizes, dates, item codes)
-lib/engine/     pure business logic: demand, projection, status, stuck stock, promise check
+lib/engine/     pure business logic: demand, projection, status, stuck stock, promise check,
+                late shipments, Harbor moves, what changed, forecast accuracy
+lib/views/      turns engine output into the plain-language rows the screen shows
 lib/db/         Drizzle schema and client
 scripts/        one-time loader
 data/           raw CSV exports, used exactly as received (not in git: they hold customer data)
@@ -100,6 +127,16 @@ Items with no recent sales never appear on the order list; if they hold stock, t
 **Returns**: each item page shows "N cases returned in the last 12 months, X% of what sold", worked out from customer credits. Items over 3% get a **High returns** flag on their row and item page, with no pop-up alerts. Today only three items cross it, and all three have stopped being sold: 61/70 shrimp (14%), tilapia (11%) and 10–12 oz pangasius (11%). No active item comes close; the highest is cooked lobster meat at 0.6%.
 
 **Too much, or getting old**: lots past the six-month line, expired lots and dead items are 100% at risk. For the rest, the app sells the oldest lots first at the forecast rate, and anything still left on its six-month line date is at risk. The dollar figure shown is what Dana paid.
+
+### Extras
+
+Built after the main screen, as tabs and a card alongside it:
+
+- **Late shipments**: open purchase-order lines past the supplier's date, grouped by supplier, the most urgent first (items already sold out on top). Each shows how late it is, the container number and what it means for stock. Dana can mark a line still coming (with or without a new date), cancelled or arrived, and write one follow-up email per supplier covering all of its late lines. Today that's three Bien Xanh orders.
+- **Order sheet**: everything to order today or soon, grouped by supplier, with quantities Dana can change. She can copy it as plain text, open it as an email, or mark it as ordered, which counts it as coming (and can be undone). Items with a late shipment say "Don't reorder yet". Vietnam orders remind her to check whether it fills a container.
+- **How accurate is this?**: pretends today is Oct 19, forecasts the next four weeks from the eight weeks before, and compares with what actually sold (Oct 19 – Nov 15), item by item and on average, in words ("forecast was 4% high").
+- **What changed this week**: stock that arrived, orders placed, and orders that were due but haven't arrived, all in the last 7 days. It is worked out from the data alone, since the date is fixed and there is no earlier Monday to compare with.
+- **Move from Harbor**: stock at Harbor Cold Storage that should come back to the main buildings, and by when: now (not enough to fill promised orders), this week (under 2 weeks of cover), before a holiday or Lent rush, or when there's room (part-pallets). It shows pallets freed and the rent saved. Slow stock at Harbor (the Chilean salmon) is listed under "Too much, or getting old" to be sold, not moved.
 
 ---
 
