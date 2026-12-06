@@ -32,7 +32,7 @@ Needs Node 20 or later and a Postgres database (local Postgres or a free Neon pr
 
 `npm test` runs the unit and golden-number tests (in-memory Postgres, no database needed), and `npm run typecheck` checks the types.
 
-**Deploying:** the live site is a Vercel project with a Neon Postgres database (US East). It needs the same three variables, with `DATABASE_URL` pointing at Neon's pooled connection. The data was loaded once by running `npm run db:push` and `npm run load` with `DATABASE_URL` set to Neon's direct connection. The schema has since gained columns (`manual_orders.placed_on`, `manual_orders.batch`), CHECK constraints and indexes, so run `npm run db:push` against Neon again before deploying this version.
+**Deploying:** the live site is a Vercel project with a Neon Postgres database (US East). It needs the same three variables, with `DATABASE_URL` pointing at Neon's pooled connection. The data was loaded once by running `npm run db:push` and `npm run load` with `DATABASE_URL` set to Neon's direct connection.
 
 ---
 
