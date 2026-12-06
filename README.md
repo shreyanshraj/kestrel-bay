@@ -186,3 +186,36 @@ Known limitations:
 - Only one year of sales history, so the seasonal adjustments are rough.
 - Sales lost while an item is out of stock aren't carried forward.
 - Customer credits have no reason code or lot number, so a return can't be traced back to a supplier shipment.
+
+## What I'd do next with more time
+
+In order of importance:
+
+1. **Close the remaining security gaps** found in the final audit:
+   - Refuse every request when `APP_PASSWORD` is missing. Today the check lets everything through, so a preview deployment without it would be open.
+   - Accept only JSON requests from the app's own origin, so another website can't save notes or orders while Dana is signed in.
+   - Add security headers so the app can't be embedded in another site's frame.
+   - Return 401 rather than 500 for a garbled login, compare passwords in constant time, host the font locally, and stop sending the unused data checks (which include customer names) to the browser.
+2. **Make the tests run anywhere.** The golden-number and API tests skip when the CSV exports are missing, and those aren't in git because they hold customer data. An anonymised sample would let a fresh clone or a CI server run them. Then add CI and a lint step.
+3. **Improve the forecast as more history arrives.** With a second year of sales, the seasonal adjustments become much more reliable. I'd also carry forward sales lost while an item was out of stock, so a stock-out doesn't make next year's forecast too low.
+4. **Ask Dana to confirm the open assumptions** (see "Decisions and assumptions"), starting with cases per pallet.
+5. **Trace returns to supplier shipments** once credits carry a reason code and a lot number.
+6. **Make it a weekly tool.** Load the BlueTide exports automatically, use the real date instead of a fixed Monday, and send Dana a short Monday summary of what changed.
+
+## How I used AI tools
+
+I used **Claude Code** (Anthropic's coding agent) throughout, in my editor. I made the decisions and checked the results; Claude Code did most of the reading, writing and testing.
+
+- **Before building:**
+  - I wrote the questions for Dana myself, then had Claude Code check them against the exports for anything I'd missed.
+  - It helped me turn the kickoff call into a build spec and a plan of seven milestones.
+  - I used it to pressure-test choices before committing to them: how the design would hold up with far more customers and suppliers, whether route planning and pricing belonged in this version, and how to defend Postgres on Neon.
+- **Building, one milestone at a time:**
+  - Claude Code wrote the code and the tests for each milestone.
+  - Before starting the next one, I reviewed the result, ran the app and pushed back. Examples: how a purchase-order line in pounds converts for an item sold in cases; where default lead times come from when BlueTide gives none; the returns window (I tried 6 months and kept 12); and wording, such as replacing "free to sell" with "Available for new orders".
+- **Keeping the numbers honest:**
+  - Every number in the build spec is checked by a golden-number test against the real exports, so a code change can't quietly change the answers Dana relies on.
+- **Final review:**
+  - I asked Claude Code to audit the whole app for logic, technical, consistency and security gaps. It found 27 issues and confirmed the most serious ones with a small test script.
+  - I chose which to fix before submitting: all the logic bugs (for example, an expected big order that didn't change the forecast, and a phone order with no quantity that hid a stock-out), plus the technical and consistency fixes.
+  - The remaining security and testing items are listed under "What I'd do next".
