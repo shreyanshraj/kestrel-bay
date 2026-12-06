@@ -16,12 +16,12 @@ export function NeedList({ rows, filtered, onSeeStuck }: { rows: NeedRow[]; filt
   return (
     <div>
       <div className="hidden gap-4 bg-panel px-4 py-2 text-[13px] font-semibold text-muted lg:flex">
-        <div className="basis-[170px] shrink-0">What to do</div>
         <div className="min-w-0 flex-[1_1_260px]">Item</div>
-        <div className="basis-[120px] shrink-0">Free to sell</div>
+        <div className="basis-[120px] shrink-0">Available for new orders</div>
         <div className="basis-[110px] shrink-0">Runs out</div>
         <div className="basis-[130px] shrink-0">Already ordered</div>
-        <div className="basis-[130px] shrink-0">Order this much</div>
+        <div className="basis-[170px] shrink-0">What to do</div>
+        <div className="basis-[130px] shrink-0">Suggested order</div>
         <div className="basis-[150px] shrink-0" />
       </div>
       {rows.map((r) => (
@@ -44,15 +44,11 @@ function Row({ row: r, onSeeStuck }: { row: NeedRow; onSeeStuck: (code: string) 
 
   return (
     <div className={`flex flex-wrap items-start gap-x-4 gap-y-3 border-t border-line-soft p-4 lg:items-center ${r.snoozedUntil ? "opacity-60" : ""}`}>
-      <div className="basis-full shrink-0 lg:basis-[170px]">
-        <Badge tone={r.tone} label={r.statusLabel} />
-      </div>
-
       <div className="min-w-0 basis-full lg:flex-[1_1_260px]">
         <button
           type="button"
           onClick={() => openItem(r.code)}
-          className="cursor-pointer text-left text-[16px] font-semibold text-teal underline decoration-[#A9C6C4] underline-offset-[3px] hover:text-teal-dark"
+          className="cursor-pointer text-left text-[16px] font-semibold text-teal underline decoration-link-underline underline-offset-[3px] hover:text-teal-dark"
         >
           {r.name}
         </button>
@@ -96,7 +92,7 @@ function Row({ row: r, onSeeStuck }: { row: NeedRow; onSeeStuck: (code: string) 
           <div className="mt-1.5 text-[14px] text-ink-2">
             {r.snoozeText}{" "}
             <Button variant="link" className="ml-1 text-[14px]" onClick={() => act(() => api("DELETE", `/api/items/${enc(r.code)}/snooze`), "Back on the list.")}>
-              Un-snooze
+              Show it now
             </Button>
           </div>
         )}
@@ -105,7 +101,7 @@ function Row({ row: r, onSeeStuck }: { row: NeedRow; onSeeStuck: (code: string) 
         </div>
         {r.linksToStuck && (
           <Button variant="link" className="mt-1 text-[14px]" onClick={() => onSeeStuck(r.code)}>
-            See it under Too much, or getting old
+            See it under Old or slow-moving stock
           </Button>
         )}
       </div>
@@ -118,6 +114,10 @@ function Row({ row: r, onSeeStuck }: { row: NeedRow; onSeeStuck: (code: string) 
       </div>
       <div className={`${stat} lg:basis-[130px]`}>
         <StatCell showLabel="mobile" {...s.alreadyOrdered} />
+      </div>
+      {/* Status sits before Order on wide screens; on narrow ones it stays at the top of the card. */}
+      <div className="order-first basis-full shrink-0 lg:order-none lg:basis-[170px]">
+        <Badge tone={r.tone} label={r.statusLabel} />
       </div>
       <div className={`${stat} lg:basis-[130px]`}>
         <StatCell showLabel="mobile" {...s.orderThis} />

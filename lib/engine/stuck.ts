@@ -1,8 +1,8 @@
-// 6.6 Stuck stock: too much, or getting old.
+// 6.6 Stuck stock: old or slow-moving stock.
 
 import { addDays, sixMonthLine, type ISODate } from "../dates";
 import type { Forecast } from "./demand";
-import { effectiveBucket, sellablePool, takeFifo, tidy } from "./stock";
+import { byExpiry, effectiveBucket, sellablePool, takeFifo, tidy } from "./stock";
 import type { EItem, ELot } from "./types";
 
 export type StuckReason =
@@ -31,7 +31,7 @@ export type StuckResult = {
   atRiskValue: number;
   byReason: Partial<Record<StuckReason, { qty: number; value: number }>>;
   notSelling: boolean;
-  /** Free to sell ÷ normal weekly sales; null when nothing sells. */
+  /** Available for new orders ÷ normal weekly sales; null when nothing sells. */
   weeksOfCover: number | null;
   harbor: { qty: number; pallets: number; rent: number | null };
 };
@@ -66,23 +66,25 @@ export function stuckStock(s: StuckInput): StuckResult {
   const out: StuckLot[] = [];
   const notSelling = item.status !== "dead" && s.baselineWeekly <= 0;
 
+  // Keyed by each lot's position in s.lots: the same lot number can appear in two places.
   const pool = sellablePool(s.lots, s.released, asOf);
-  const risk = new Map<string, number>();
+  const risk = new Map<number, number>();
   if (!notSelling && item.status !== "dead" && pool.length) {
     const last = pool.reduce<ISODate | null>((m, l) => (l.lineDate && (!m || l.lineDate > m) ? l.lineDate : m), null);
     for (let d = asOf; last !== null && d <= last; d = addDays(d, 1)) {
       for (const lot of pool) {
         if (lot.qty > 0 && lot.lineDate !== null && lot.lineDate <= d) {
-          risk.set(lot.ref, (risk.get(lot.ref) ?? 0) + lot.qty);
+          risk.set(lot.src!, (risk.get(lot.src!) ?? 0) + lot.qty);
           lot.qty = 0;
         }
       }
       takeFifo(pool, s.forecast(d));
     }
   }
-  const sellableLeft = new Map(pool.map((l) => [l.ref, l.qty]));
+  const sellableLeft = new Map<number, number>();
+  for (const l of pool) if (l.src !== null) sellableLeft.set(l.src, (sellableLeft.get(l.src) ?? 0) + l.qty);
 
-  for (const lot of s.lots) {
+  for (const [i, lot] of s.lots.entries()) {
     const bucket = effectiveBucket(lot, s.released, asOf);
     let reason: StuckReason | null = null;
     let atRisk = 0;
@@ -98,10 +100,10 @@ export function stuckStock(s: StuckInput): StuckResult {
     } else if (bucket === "sellable") {
       if (notSelling) {
         reason = "not_selling";
-        atRisk = sellableLeft.get(lot.lotNo) ?? 0;
-      } else if ((risk.get(lot.lotNo) ?? 0) > 1e-9) {
+        atRisk = sellableLeft.get(i) ?? 0;
+      } else if ((risk.get(i) ?? 0) > 1e-9) {
         reason = "getting_old";
-        atRisk = risk.get(lot.lotNo)!;
+        atRisk = risk.get(i)!;
       }
     } else {
       continue; // hold, damaged and count corrections aren't listed here
@@ -134,7 +136,7 @@ export function stuckStock(s: StuckInput): StuckResult {
   const harborQty = tidy(s.lots.filter((l) => l.location === "HCS").reduce((sum, l) => sum + l.qty, 0));
   const pallets = palletsFor(harborQty, item, s.casesPerPallet);
   return {
-    lots: out.sort((a, b) => (a.expiryDate ?? "9999") < (b.expiryDate ?? "9999") ? -1 : 1),
+    lots: out.sort(byExpiry),
     atRiskQty: tidy(atRiskQty),
     atRiskValue: round2(atRiskValue),
     byReason,

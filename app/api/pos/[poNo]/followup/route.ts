@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { dateFromToday, db, HttpError, readBody, refreshScreen, route } from "@/lib/api";
+import { codeParam, dateFromToday, db, HttpError, param, readBody, refreshScreen, route } from "@/lib/api";
 import * as t from "@/lib/db/schema";
 
 type Ctx = { params: Promise<{ poNo: string }> };
@@ -18,9 +18,9 @@ const body = z
   .refine((b) => b.status !== undefined || b.etaOverride !== undefined || b.chased !== undefined, "Nothing to change")
   .refine((b) => !b.etaOverride || b.status === "still_coming", "etaOverride: only for an order that's still coming");
 
-/** What Dana knows about a late supplier order. Only the fields sent change. */
+/** What Dana knows about a late supplier order (the whole order, every line of it). Only the fields sent change. */
 export const PUT = route(async (req, { params }: Ctx) => {
-  const poNo = decodeURIComponent((await params).poNo).trim().toUpperCase();
+  const poNo = param(codeParam, "order", (await params).poNo);
   const input = await readBody(req, body);
   const database = db();
   const [open] = await database

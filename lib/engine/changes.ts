@@ -54,8 +54,8 @@ export function whatChanged(c: ChangesInput): Changes {
     window: [start, end],
     arrived: [...arrivedMap.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.qty - a.qty)),
     ordered: [...orderedMap.entries()]
-      .map(([vendorCode, lines]) => ({ vendorCode, lines: lines.sort((a, b) => (a.date < b.date ? -1 : 1)) }))
+      .map(([vendorCode, lines]) => ({ vendorCode, lines: lines.sort((a, b) => a.date.localeCompare(b.date)) }))
       .sort((a, b) => b.lines.length - a.lines.length),
-    dueNotHere: dueNotHere.sort((a, b) => (a.dueOn < b.dueOn ? -1 : 1)),
+    dueNotHere: dueNotHere.sort((a, b) => a.dueOn.localeCompare(b.dueOn)),
   };
 }

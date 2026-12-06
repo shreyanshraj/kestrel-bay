@@ -1,39 +1,42 @@
 "use client";
 
-// The "Too much, or getting old" tab: stock to sell, move or write off, biggest money first.
+// The "Old or slow-moving stock" tab: stock to sell or write off, biggest money first.
 
+import type { StuckPlan } from "@/lib/enums";
 import type { StuckRow } from "@/lib/views/rows";
 import { shorten } from "./NeedList";
 import { api, enc, useScreen } from "./screen";
-import { Badge, NoteIcon, StatCell } from "./ui";
+import { Badge, ITEM_LINK, NoteIcon, StatCell, TONES } from "./ui";
 
-export const PLANS = [
+/**
+ * What Dana can decide for stuck stock. Moving it out of Harbor isn't one of them: the
+ * "Move from Harbor" tab decides that from what customers need this week, so the two can't disagree.
+ */
+export const PLANS: { key: StuckPlan; label: string }[] = [
   { key: "discount", label: "Sell at a discount" },
-  { key: "move", label: "Bring back from Harbor" },
   { key: "write_off", label: "Write off" },
   { key: "leave", label: "Leave for now" },
-] as const;
+];
 
 export function PlanButtons({ row, large = false }: { row: StuckRow; large?: boolean }) {
-  const { act } = useScreen();
-  // Bringing it back only makes sense for stock that's at Harbor.
-  const plans = PLANS.filter((p) => p.key !== "move" || row.harbor.qty > 0 || row.plan === "move");
+  const { act, busy } = useScreen();
   return (
     <div className="flex flex-wrap gap-1.5">
-      {plans.map((p) => {
+      {PLANS.map((p) => {
         const on = row.plan === p.key;
         return (
           <button
             key={p.key}
             type="button"
             aria-pressed={on}
+            disabled={busy}
             onClick={() =>
               act(
                 () => api("PUT", `/api/stuck/${enc(row.code)}/plan`, { plan: on ? null : p.key }),
                 on ? "Plan cleared." : `Plan saved: ${p.label.toLowerCase()}.`,
               )
             }
-            className={`cursor-pointer rounded-md border px-2.5 font-semibold ${large ? "min-h-11 px-3.5 text-[14px]" : "min-h-9 text-[13px]"} ${
+            className={`cursor-pointer rounded-md border px-2.5 font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${large ? "min-h-11 px-3.5 text-[14px]" : "min-h-9 text-[13px]"} ${
               on ? "border-purple bg-purple text-white" : "border-field bg-white text-ink-2 hover:bg-panel"
             }`}
           >
@@ -54,9 +57,9 @@ export function StuckList({ rows, filtered, highlight }: { rows: StuckRow[]; fil
         <div className="basis-[150px] shrink-0">Why it’s here</div>
         <div className="min-w-0 flex-[1_1_220px]">Item</div>
         <div className="basis-[110px] shrink-0">How much</div>
-        <div className="basis-[140px] shrink-0">Goes bad</div>
+        <div className="basis-[140px] shrink-0">Expires</div>
         <div className="basis-[100px] shrink-0">Time to sell</div>
-        <div className="basis-[90px] shrink-0">Paid for it</div>
+        <div className="basis-[90px] shrink-0">What you paid</div>
         <div className="basis-[250px] shrink-0">What to do</div>
       </div>
       {rows.map((r) => (
@@ -72,7 +75,7 @@ export function StuckList({ rows, filtered, highlight }: { rows: StuckRow[]; fil
             <button
               type="button"
               onClick={() => openItem(r.code, "stuck")}
-              className="cursor-pointer text-left text-[16px] font-semibold text-teal underline decoration-[#A9C6C4] underline-offset-[3px] hover:text-teal-dark"
+              className={`${ITEM_LINK} text-[16px]`}
             >
               {r.name}
             </button>
@@ -94,13 +97,13 @@ export function StuckList({ rows, filtered, highlight }: { rows: StuckRow[]; fil
             <StatCell showLabel="mobile" {...r.qty} />
           </div>
           <div className={`${stat} lg:basis-[140px]`}>
-            <StatCell showLabel="mobile" {...r.expiry} label="Goes bad" />
+            <StatCell showLabel="mobile" {...r.expiry} />
           </div>
           <div className={`${stat} lg:basis-[100px]`}>
-            <StatCell showLabel="mobile" {...r.cover} label="Time to sell" />
+            <StatCell showLabel="mobile" {...r.cover} />
           </div>
           <div className={`${stat} lg:basis-[90px]`}>
-            <StatCell showLabel="mobile" label="Paid for it" value={r.atRisk.label} sub="" valueColor="#4A3F8C" />
+            <StatCell showLabel="mobile" label="What you paid" value={r.atRisk.label} sub="" valueColor={TONES.purple.fg} />
           </div>
           <div className="basis-full shrink-0 lg:basis-[250px]">
             <PlanButtons row={r} />

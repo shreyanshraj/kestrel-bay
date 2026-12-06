@@ -15,7 +15,7 @@ function ItemLink({ code, name, mode }: { code: string; name: string; mode: "ord
     <button
       type="button"
       onClick={() => openItem(code, mode)}
-      className="cursor-pointer text-left font-semibold text-teal underline decoration-[#A9C6C4] underline-offset-[3px] hover:text-teal-dark"
+      className="cursor-pointer text-left font-semibold text-teal underline decoration-link-underline underline-offset-[3px] hover:text-teal-dark"
     >
       {name}
     </button>
@@ -61,7 +61,7 @@ export function NotCountedCard({ data }: { data: NotCounted }) {
           ) : (
             <ul className="divide-y divide-line-soft">
               {data.late.map((l) => (
-                <li key={l.poNo} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-[14px]">
+                <li key={`${l.poNo}-${l.lineNo}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-[14px]">
                   <span className="min-w-0 flex-[1_1_180px]">
                     <ItemLink code={l.code} name={l.name} mode="order" />
                     <span className="block text-[13px] text-muted">{l.detail}</span>

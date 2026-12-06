@@ -22,7 +22,6 @@ export function realWorld(over: Partial<EngineInput> = {}): World {
   return {
     asOf: ASOF,
     input: realInput(over),
-    descriptions: new Map(d.items.map((i) => [i.code, i.description])),
     vendors: d.vendors,
     snapshotDate: d.snapshotDate,
     report: d.report,

@@ -24,7 +24,7 @@ export type StockSummary = {
   onHand: number;
   /** Promised to customers, not shipped yet. */
   committed: number;
-  /** "Free to sell": a display figure only. Can be negative (promised more than we have). */
+  /** "Available for new orders": a display figure only. Can be negative (promised more than we have). */
   available: number;
   /** Sellable stock by location code. */
   byLocation: Record<string, number>;
@@ -74,9 +74,11 @@ export function tidy(n: number): number {
 /** A lot in the projection's pool. New arrivals have no line date inside the horizon. */
 export type PoolLot = {
   ref: string;
+  /** Index of the source lot in the list the pool was built from; null for arrivals. Lot numbers can repeat, this can't. */
+  src: number | null;
   qty: number;
   expiryDate: ISODate | null;
-  /** The day it stops being sellable (expiry − 6 months); null for new arrivals. */
+  /** The day it stops being sellable; null for new arrivals and stock-count corrections. */
   lineDate: ISODate | null;
 };
 
@@ -91,21 +93,28 @@ export function byExpiry(a: { expiryDate: ISODate | null }, b: { expiryDate: ISO
 /**
  * Sellable lots, oldest expiry first, with stock-count corrections already taken off the
  * oldest lots (a correction has no dates, so it is treated as stock already gone).
+ *
+ * `oldStockFirst`: also count stock with under 6 months left, sold before anything else until it
+ * expires. Regular accounts take shorter dates, so this is how an item holding old stock is
+ * judged ("Sell old stock first"); it is never used for "Available for new orders".
  */
-export function sellablePool(lots: ELot[], released: ReadonlySet<string>, asOf: ISODate): PoolLot[] {
-  const pool: PoolLot[] = lots
-    .filter((l) => effectiveBucket(l, released, asOf) === "sellable" && l.qty > 0)
-    .sort(byExpiry)
-    .map((l) => ({
-      ref: l.lotNo,
-      qty: l.qty,
-      expiryDate: l.expiryDate,
-      lineDate: l.expiryDate ? sixMonthLine(l.expiryDate) : null,
-    }));
-  for (const adj of lots.filter((l) => effectiveBucket(l, released, asOf) === "adjustment")) {
-    if (adj.qty >= 0) pool.push({ ref: adj.lotNo, qty: adj.qty, expiryDate: null, lineDate: null });
+export function sellablePool(lots: ELot[], released: ReadonlySet<string>, asOf: ISODate, { oldStockFirst = false } = {}): PoolLot[] {
+  const pool: PoolLot[] = [];
+  lots.forEach((l, i) => {
+    const b = effectiveBucket(l, released, asOf);
+    if (l.qty <= 0) return;
+    if (b === "sellable") {
+      pool.push({ ref: l.lotNo, src: i, qty: l.qty, expiryDate: l.expiryDate, lineDate: l.expiryDate ? sixMonthLine(l.expiryDate) : null });
+    } else if (oldStockFirst && b === "past_line") {
+      pool.push({ ref: l.lotNo, src: i, qty: l.qty, expiryDate: l.expiryDate, lineDate: l.expiryDate });
+    }
+  });
+  pool.sort(byExpiry);
+  lots.forEach((adj, i) => {
+    if (effectiveBucket(adj, released, asOf) !== "adjustment") return;
+    if (adj.qty >= 0) pool.push({ ref: adj.lotNo, src: i, qty: adj.qty, expiryDate: null, lineDate: null });
     else takeFifo(pool, -adj.qty);
-  }
+  });
   return pool.filter((l) => l.qty > 0);
 }
 

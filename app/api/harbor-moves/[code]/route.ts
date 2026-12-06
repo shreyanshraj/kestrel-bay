@@ -7,7 +7,7 @@ type Ctx = { params: Promise<{ code: string }> };
 
 const body = z.object({ planned: z.boolean() }).strict();
 
-/** "Plan this move" (or undo it) on Move from Harbor. */
+/** "Add to move list" (or remove it) on Move from Harbor. */
 export const PUT = route(async (req, { params }: Ctx) => {
   const database = db();
   const item = await requireItem(database, (await params).code);

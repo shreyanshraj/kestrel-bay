@@ -4,7 +4,7 @@
 import { addDays, type ISODate } from "../dates";
 import type { ItemAnalysis } from "./analyze";
 import { forecastOver, makeForecast } from "./demand";
-import { seasonOn, type SeasonKey } from "./seasons";
+import { seasonStarting, type SeasonKey } from "./seasons";
 import { palletsFor } from "./stuck";
 
 export type MoveWhen = "now" | "this_week" | "by_date" | "room";
@@ -25,16 +25,6 @@ export type HarborMove = {
 };
 
 const NEAR = ["NB", "PVD"];
-
-/** The first day a season starts in (asOf, asOf + days], if any. */
-function seasonStarting(asOf: ISODate, days: number): { key: SeasonKey; start: ISODate } | null {
-  for (let i = 1; i <= days; i++) {
-    const d = addDays(asOf, i);
-    const s = seasonOn(d);
-    if (s && seasonOn(addDays(d, -1)) !== s) return { key: s, start: d };
-  }
-  return null;
-}
 
 export function harborMove(a: ItemAnalysis, asOf: ISODate, casesPerPallet: number): HarborMove | null {
   const atHarbor = a.stock.byLocation.HCS ?? 0;

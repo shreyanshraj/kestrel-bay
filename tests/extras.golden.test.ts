@@ -25,14 +25,16 @@ describe.skipIf(!hasData)("extras on the real data", () => {
 
   it("order sheet: Order today and Order soon items by supplier, with Call supplier for CAL-RING", () => {
     expect(d.orderSheet.map((g) => [g.supplier.code, g.arrives, g.lines.map((l) => [l.code, l.statusLabel, l.suggested, l.unit])])).toEqual([
-      ["BXE", "Feb 8, 2027", [["CAL-RING", "Order soon", null, "cases"], ["SHR-1215", "Order soon", 93, "cases"]]],
-      ["AFS", "Dec 28", [["SAL-CHO6", "Order soon", 83, "cases"], ["SAL-SIDE-SK", "Order soon", 2300, "lb"]]],
-      ["MNP", "Nov 30", [["HAD-FIL", "Order soon", 118, "cases"], ["CRAB-SNW5", "Order soon", 198, "cases"]]],
+      // Most urgent supplier first (Order today), then by supplier name.
       ["DLC", "Dec 7", [["LOB-MEAT", "Order today", 44, "cases"], ["LOB-T56", "Order today", 209, "cases"]]],
       ["ASP", "Dec 14", [["POL-FIL", "Order soon", 156, "cases"]]],
+      ["AFS", "Dec 28", [["SAL-CHO6", "Order soon", 83, "cases"], ["SAL-SIDE-SK", "Order soon", 2300, "lb"]]],
+      ["BXE", "Feb 8, 2027", [["CAL-RING", "Order soon", null, "cases"], ["SHR-1215", "Order soon", 93, "cases"]]],
+      ["MNP", "Nov 30", [["HAD-FIL", "Order soon", 118, "cases"], ["CRAB-SNW5", "Order soon", 198, "cases"]]],
     ]);
-    expect(d.orderSheet[0].lines[0].callSupplier).toBe(true);
-    expect(d.orderSheet[0].note).toMatch(/^Ocean freight: check whether this fills a container/);
+    const bxe = d.orderSheet.find((g) => g.supplier.code === "BXE")!;
+    expect(bxe.lines[0].callSupplier).toBe(true);
+    expect(bxe.note).toMatch(/^Ocean freight: check whether this fills a container/);
     expect(d.orderSheet.every((g) => !g.done)).toBe(true);
   });
 

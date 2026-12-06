@@ -73,3 +73,51 @@ export function mergeSettings(rows: { key: string; value: unknown }[]): Settings
   }
   return out;
 }
+
+/** A supplier the app has no delivery time or order cycle for. */
+export class MissingSettingError extends Error {
+  constructor(readonly vendorCode: string, what: string) {
+    super(`No ${what} is set for supplier ${vendorCode}. Add it in Settings.`);
+  }
+}
+
+/** Days from ordering to stock in the building. The one place every part of the app reads it. */
+export function leadDaysFor(settings: Settings, vendorCode: string): number {
+  const v = settings.lead_times[vendorCode];
+  if (v === undefined) throw new MissingSettingError(vendorCode, "delivery time");
+  return v;
+}
+
+/** The usual gap between orders from a supplier. */
+export function cycleDaysFor(settings: Settings, vendorCode: string): number {
+  const v = settings.order_cycle_days[vendorCode];
+  if (v === undefined) throw new MissingSettingError(vendorCode, "order cycle");
+  return v;
+}
+
+export function isImport(vendorCode: string): boolean {
+  return (IMPORT_VENDORS as readonly string[]).includes(vendorCode);
+}
+
+export function safetyDaysFor(settings: Settings, vendorCode: string): number {
+  return isImport(vendorCode) ? settings.safety_days.import : settings.safety_days.domestic;
+}
+
+/**
+ * Suppliers the app would need a setting for but has none: a delivery time and order cycle for
+ * every supplier of a frozen item, and a delivery time for every supplier with an open order.
+ * The loader refuses to load until they're added, so the screen never meets a missing one.
+ */
+export function missingSupplierSettings(
+  settings: Settings,
+  items: { vendorCode: string; isFresh: boolean }[],
+  openPoVendors: string[] = [],
+): string[] {
+  const missing = new Set<string>();
+  for (const i of items) {
+    if (i.isFresh) continue;
+    if (settings.lead_times[i.vendorCode] === undefined || settings.order_cycle_days[i.vendorCode] === undefined) missing.add(i.vendorCode);
+  }
+  for (const v of openPoVendors) if (settings.lead_times[v] === undefined) missing.add(v);
+  return [...missing].sort();
+}

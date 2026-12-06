@@ -82,7 +82,7 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
         ["SHR-2125", "Covered only by a late shipment"],
       ]);
       expect(d.needToOrder.some((r) => r.code.startsWith("FR-") || r.code === "TIL-FIL")).toBe(false);
-      expect(d.stuck[0]).toMatchObject({ code: "SAL-POR6", kindLabel: "Getting too old" });
+      expect(d.stuck[0]).toMatchObject({ code: "SAL-POR6", kindLabel: "Under 6 months left" });
       expect(d.dataChecks.find((c) => c.key === "sales_transfer")?.value).toBe(5444);
     });
 
@@ -90,9 +90,9 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
       const d = await dashboard();
       const shr = d.needToOrder.find((r) => r.code === "SHR-1620")!;
       expect(shr.summary).toBe(
-        "Runs out ~Dec 26, before a new order could arrive (~Feb 8, 2027); your next shipment lands ~Jan 25, 2027.",
+        "Runs out about Dec 26, before a new order could arrive (about Feb 8, 2027); your next shipment lands about Jan 25, 2027.",
       );
-      expect(shr.stats.freeToSell).toEqual({ label: "Free to sell", value: "279 cases", sub: "480 in stock, 201 promised" });
+      expect(shr.stats.freeToSell).toEqual({ label: "Available for new orders", value: "279 cases", sub: "480 in stock, 201 promised" });
       expect(shr.supplier).toEqual({ code: "BXE", name: "Bien Xanh (Vietnam)", lead: "takes about 12 weeks to arrive" });
       expect(shr.flags).toEqual([{ kind: "hold", text: "80 cases on quality hold, not counted" }]);
       for (const r of d.needToOrder) {
@@ -118,8 +118,7 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
       ]);
       expect(d.chart.points[0]).toMatchObject({ date: ASOF, stock: 480 });
       expect(d.chart.points.some((p) => p.ifHoldPasses !== null)).toBe(true);
-      expect(d.notCounted).toContain("the one-time cruise order (330 cases)");
-      expect(d.history).toHaveLength(52);
+      expect(d.notCounted).toContain("one-off orders that won’t repeat (330 cases)");
     });
 
     it("404s an unknown item, and fresh fish", async () => {
@@ -146,16 +145,25 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
 
   describe("I've handled this", () => {
     it("marks the row handled, lands on the date given, and undoes", async () => {
+      const today = (await dashboard()).kpis.orderToday;
       const made = await json<{ id: number; eta: string }>(
-        postManual(req("POST", { qty: 200, eta: "2026-12-07", note: "Called Downeast" }), ctx({ code: "LOB-T56" })),
+        postManual(req("POST", { qty: 200, eta: "2026-12-07", note: "Called Downeast" }), ctx({ code: "LOB-MEAT" })),
       );
-      const r = await row("LOB-T56");
+      const r = await row("LOB-MEAT");
       expect(r.status).toBe("handled");
-      expect(r.handled).toEqual([{ id: made.id, text: "You ordered 200 cases, arriving ~Dec 7: Called Downeast" }]);
-      expect((await dashboard()).kpis.orderToday).toBe(1);
+      expect(r.handled).toEqual([{ id: made.id, text: "You ordered 200 cases, arriving about Dec 7: Called Downeast" }]);
+      expect((await dashboard()).kpis.orderToday).toBe(today - 1);
       await json(deleteManual(req("DELETE"), ctx({ id: String(made.id) })));
-      expect((await row("LOB-T56")).status).toBe("short");
+      expect((await row("LOB-MEAT")).status).toBe("now");
       await json(deleteManual(req("DELETE"), ctx({ id: String(made.id) })), 404);
+    });
+
+    it("never hides Short: an order that lands after it runs out leaves the row Short", async () => {
+      const made = await json<{ id: number }>(postManual(req("POST", { qty: 200, eta: "2026-12-07" }), ctx({ code: "LOB-T56" })));
+      const r = await row("LOB-T56");
+      expect(r.status).toBe("short");
+      expect(r.handled.map((h) => h.id)).toEqual([made.id]);
+      await json(deleteManual(req("DELETE"), ctx({ id: String(made.id) })));
     });
 
     it("without a date, lands after the supplier's lead time", async () => {
@@ -202,8 +210,7 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
       );
       const after = await item("COD-FIL");
       expect(after.expectedOrders.map((x) => x.text)).toEqual(["150 cases for Harbor Hotel by Dec 10"]);
-      expect(after.projection.find((d) => d.date === "2026-12-10")!.demand).toBeGreaterThanOrEqual(150);
-      expect(after.stats[1].value).not.toBe(before.stats[1].value); // runs out sooner
+      expect(after.stats[1].value).not.toBe(before.stats[1].value); // runs out sooner: counted on top of normal sales
       await json(deleteExpected(req("DELETE"), ctx({ id: String(e.id) })));
       expect((await item("COD-FIL")).expectedOrders).toEqual([]);
       await json(postExpected(req("POST", { qty: 10, neededBy: "2028-01-01" }), ctx({ code: "COD-FIL" })), 400);
@@ -228,8 +235,8 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
         snooze(req("PUT", { until: "2026-11-30", note: "Hold should pass Friday" }), ctx({ code: "HAD-FIL" })),
       );
       const r = await row("HAD-FIL");
-      expect([r.snoozeText, r.latestNote?.text]).toEqual(["Snoozed until Nov 30", "Hold should pass Friday"]);
-      expect((await item("HAD-FIL")).snoozeText).toBe("Snoozed until Nov 30");
+      expect([r.snoozeText, r.latestNote?.text]).toEqual(["Hidden until Nov 30", "Hold should pass Friday"]);
+      expect((await item("HAD-FIL")).snoozeText).toBe("Hidden until Nov 30");
 
       // Un-snooze: the note stays. Snooze again without a note: the latest note still shows.
       await json(unsnooze(req("DELETE"), ctx({ code: "HAD-FIL" })));
@@ -242,7 +249,7 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
       );
       expect(again.noteId).toBeNull();
       const r2 = await row("HAD-FIL");
-      expect([r2.snoozeText, r2.latestNote?.text]).toEqual(["Snoozed until Dec 7", "Hold should pass Friday"]);
+      expect([r2.snoozeText, r2.latestNote?.text]).toEqual(["Hidden until Dec 7", "Hold should pass Friday"]);
 
       await json(unsnooze(req("DELETE"), ctx({ code: "HAD-FIL" })));
       await json(deleteNote(req("DELETE"), ctx({ id: String(s.noteId) })));
@@ -262,8 +269,10 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
     it("sets, changes and clears a plan", async () => {
       await json(putPlan(req("PUT", { plan: "discount" }), ctx({ code: "SAL-POR6" })));
       expect((await dashboard()).stuck.find((s) => s.code === "SAL-POR6")?.plan).toBe("discount");
-      await json(putPlan(req("PUT", { plan: "move" }), ctx({ code: "SAL-POR6" })));
-      expect((await dashboard()).stuck.find((s) => s.code === "SAL-POR6")?.plan).toBe("move");
+      await json(putPlan(req("PUT", { plan: "write_off" }), ctx({ code: "SAL-POR6" })));
+      expect((await dashboard()).stuck.find((s) => s.code === "SAL-POR6")?.plan).toBe("write_off");
+      // Moving out of Harbor is the Harbor tab's call, not a plan.
+      await json(putPlan(req("PUT", { plan: "move" }), ctx({ code: "SAL-POR6" })), 400);
       await json(putPlan(req("PUT", { plan: null }), ctx({ code: "SAL-POR6" })));
       expect((await dashboard()).stuck.find((s) => s.code === "SAL-POR6")?.plan).toBeNull();
       await json(putPlan(req("PUT", { plan: "sell it to my cousin" }), ctx({ code: "SAL-POR6" })), 400);
@@ -381,6 +390,18 @@ describe.skipIf(!hasData)("API on a freshly loaded database", () => {
       const after = await mnp();
       expect(after.done).toBe(false);
       expect(after.lines.every((l) => l.ordered === null)).toBe(true);
+    });
+
+    it("refuses to mark the same item twice, and Undo removes only its own press", async () => {
+      const first = await json<{ batch: string }>(markOrdered(req("POST", { lines: [{ item: "HAD-FIL", qty: 118 }] }), ctx({ vendor: "MNP" })));
+      const again = await json<{ error: string }>(markOrdered(req("POST", { lines: [{ item: "HAD-FIL", qty: 118 }] }), ctx({ vendor: "MNP" })), 409);
+      expect(again.error).toBe("Already marked as ordered: HAD-FIL");
+      const second = await json<{ batch: string }>(markOrdered(req("POST", { lines: [{ item: "CRAB-SNW5", qty: 200 }] }), ctx({ vendor: "MNP" })));
+      const undo = (batch: string) => unmarkOrdered(new Request(`http://test/api/order-sheet/MNP/mark-ordered?batch=${batch}`, { method: "DELETE" }), ctx({ vendor: "MNP" }));
+      expect(await json(undo(second.batch))).toEqual({ vendor: "MNP", removed: 1 });
+      expect(Object.fromEntries((await mnp()).lines.map((l) => [l.code, l.ordered?.qty ?? null]))).toEqual({ "HAD-FIL": 118, "CRAB-SNW5": null });
+      await json(undo("not-a-batch"), 400);
+      expect(await json(undo(first.batch))).toEqual({ vendor: "MNP", removed: 1 });
     });
 
     it("rejects items from another supplier, doubled items, and empty orders", async () => {

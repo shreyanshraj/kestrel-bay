@@ -14,9 +14,9 @@ const body = z
   .strict();
 
 /**
- * "Remind me next Monday / in 2 weeks / on a date": hide the row until then.
+ * "Hide until next Monday / for 2 weeks / until a date": hide the row until then.
  * A note, if given, is saved as an ordinary item note: it becomes the item's latest note
- * (shown beside "Snoozed until …") and stays in its history after the snooze ends.
+ * (shown beside "Hidden until …") and stays in its history after the row comes back.
  */
 export const PUT = route(async (req, { params }: Ctx) => {
   const database = db();
@@ -38,7 +38,7 @@ export const PUT = route(async (req, { params }: Ctx) => {
   return saved;
 });
 
-/** Un-snooze. Any note written with the snooze stays in the item's notes. */
+/** Show it again now. Any note written when hiding it stays in the item's notes. */
 export const DELETE = route(async (_req, { params }: Ctx) => {
   const database = db();
   const item = await requireItem(database, (await params).code);

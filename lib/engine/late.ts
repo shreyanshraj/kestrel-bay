@@ -11,9 +11,14 @@ export type LateLine = {
   weeksLate: number;
   /** Customers have ordered everything there is, or the item runs out before a new order could land. */
   urgent: boolean;
-  /** Free to sell ÷ normal weekly sales; null when nothing sells. */
+  /** Available for new orders ÷ normal weekly sales; null when nothing sells. */
   weeksOfCover: number | null;
 };
+
+/** Whole weeks since the supplier's date, at least 1. */
+export function weeksLateCount(said: ISODate, asOf: ISODate): number {
+  return Math.max(1, Math.round(diffDays(said, asOf) / 7));
+}
 
 export function lateLines(analyses: ItemAnalysis[], asOf: ISODate): LateLine[] {
   const out: LateLine[] = [];
@@ -23,7 +28,7 @@ export function lateLines(analyses: ItemAnalysis[], asOf: ISODate): LateLine[] {
       out.push({
         analysis: a,
         po,
-        weeksLate: Math.max(1, Math.round(diffDays(po.vendorExpectedDate, asOf) / 7)),
+        weeksLate: weeksLateCount(po.vendorExpectedDate, asOf),
         urgent: a.stock.available <= 0 || a.primary === "short" || a.primary === "late_covered",
         weeksOfCover: a.baselineWeekly > 0 ? Math.max(0, a.stock.available) / a.baselineWeekly : null,
       });
@@ -34,7 +39,7 @@ export function lateLines(analyses: ItemAnalysis[], asOf: ISODate): LateLine[] {
     (x, y) =>
       Number(y.urgent) - Number(x.urgent) ||
       (x.weeksOfCover ?? Infinity) - (y.weeksOfCover ?? Infinity) ||
-      (x.po.vendorExpectedDate! < y.po.vendorExpectedDate! ? -1 : 1),
+      x.po.vendorExpectedDate!.localeCompare(y.po.vendorExpectedDate!),
   );
 }
 

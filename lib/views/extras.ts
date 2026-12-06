@@ -2,15 +2,17 @@
 // Late shipments (6.9), Order sheet (6.8), Move from Harbor (6.10), How accurate is this? (6.12),
 // What changed since last Monday (6.11). Pure: engine results in, text out.
 
+import { COMPANY, CONTAINER_SUPPLIERS, signature } from "../company";
 import { addDays, diffDays, fmtShort, type ISODate } from "../dates";
 import { backtest, isClose } from "../engine/accuracy";
 import type { ItemAnalysis } from "../engine/analyze";
 import { whatChanged } from "../engine/changes";
 import { harborMove, MOVE_ORDER, type MoveWhen } from "../engine/harbor";
 import { isSettled, lateLines } from "../engine/late";
-import { SEASON_NAMES } from "../engine/seasons";
+import { SEASON_NAMES, seasonStarting } from "../engine/seasons";
+import { leadDaysFor } from "../settings";
 import type { World } from "../world";
-import { dateText, money, qtyText, SUPPLIER_NAMES, type Tone } from "./format";
+import { agoText, dateText, money, qtyText, SUPPLIER_NAMES, type Tone } from "./format";
 import { STATUS_LABELS } from "./rows";
 
 const unitOf = (a: ItemAnalysis): "cases" | "lb" => (a.item.sellUom === "LB" ? "lb" : "cases");
@@ -34,6 +36,9 @@ export type FollowupStatus = "still_coming" | "cancelled" | "arrived";
 
 export type LateRow = {
   poNo: string;
+  lineNo: number;
+  /** Other late lines on the same order: what Dana marks applies to all of them. */
+  sameOrder: number;
   code: string;
   name: string;
   impact: string;
@@ -75,7 +80,7 @@ export function lateShipments(w: World, analyses: ItemAnalysis[]): LateGroup[] {
       impact = `Urgent: customers have already ordered all the ${a.item.displayName} you have.`;
       impactTone = "red";
     } else if (l.urgent) {
-      impact = `Urgent: without it you run out ${a.projection.runOut ? `~${dateText(a.projection.runOut, asOf)}` : "soon"}.`;
+      impact = `Urgent: without it you run out ${a.projection.runOut ? `about ${dateText(a.projection.runOut, asOf)}` : "soon"}.`;
       impactTone = "red";
     } else if (a.order) {
       impact = `You have about ${weeks} weeks of stock and need to order again soon, so find out whether this is coming first.`;
@@ -95,7 +100,7 @@ export function lateShipments(w: World, analyses: ItemAnalysis[]): LateGroup[] {
         : f?.status === "arrived"
           ? "Arrived: counted as in stock"
           : f?.etaOverride
-            ? `Counted as arriving ~${dateText(po.countedOn!, asOf)}`
+            ? `Counted as arriving about ${dateText(po.countedOn!, asOf)}`
             : f?.status === "still_coming"
               ? "Still coming, no date from supplier: not counted yet"
               : "Not counted until you get a new date";
@@ -116,6 +121,8 @@ export function lateShipments(w: World, analyses: ItemAnalysis[]): LateGroup[] {
     if (!isSettled(po)) g.open++;
     g.rows.push({
       poNo: po.poNo,
+      lineNo: po.lineNo,
+      sameOrder: 0,
       code: a.code,
       name: a.item.displayName,
       impact,
@@ -131,29 +138,32 @@ export function lateShipments(w: World, analyses: ItemAnalysis[]): LateGroup[] {
     });
   }
 
+  // A season starting in the next 8 weeks is worth mentioning to the supplier.
+  const season = seasonStarting(asOf, 56);
+  const planning = season ? `we are planning our stock for ${SEASON_NAMES[season.key]}` : "we are planning our stock";
   for (const g of groups.values()) {
-    // When Dana last pressed "I sent it" (a real timestamp: when she did it, not the app's "today").
+    for (const r of g.rows) r.sameOrder = g.rows.filter((x) => x.poNo === r.poNo).length - 1;
+    // When Dana last pressed "I sent it" (a real timestamp: when she did it, not the app's "today"),
+    // in the business's own time zone, not the server's.
     const last = g.rows
       .map((r) => w.chasedAt.get(r.poNo))
       .filter((d): d is Date => d !== undefined)
       .sort((x, y) => y.getTime() - x.getTime())[0];
-    if (last) g.chased = `You emailed them on ${last.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+    if (last) g.chased = `You emailed them on ${last.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: COMPANY.timeZone })}`;
     const open = g.rows.filter((r) => r.status !== "cancelled" && r.status !== "arrived");
-    const n = open.length;
+    const orders = new Set(open.map((r) => r.poNo)).size;
     g.email = {
-      subject: `Kestrel Bay Seafood: update on ${n === 1 ? "a late order" : `${n} late orders`}`,
+      subject: `${COMPANY.name}: update on ${orders === 1 ? "a late order" : `${orders} late orders`}`,
       body: [
         `Hello ${g.supplier.shortName} team,`,
         "",
-        `Nothing has arrived yet for the ${n === 1 ? "order" : `${n} orders`} below, and we are planning our holiday stock. Could you send the current arrival date for each one, or let us know if any has been cancelled?`,
+        `Nothing has arrived yet for the ${orders === 1 ? "order" : `${orders} orders`} below, and ${planning}. Could you send the current arrival date for each one, or let us know if any has been cancelled?`,
         "",
         ...open.map(
           (r) => `- ${r.poNo}: ${r.qty} of ${r.name}${r.container ? ` (container ${r.container})` : ""}, ordered ${r.ordered}, expected ${r.said}`,
         ),
         "",
-        "Thank you,",
-        "Dana Okafor",
-        "VP Purchasing, Kestrel Bay Seafood",
+        signature(),
       ].join("\n"),
     };
   }
@@ -173,7 +183,7 @@ export type SheetLine = {
   /** A late shipment should be chased before reordering. */
   callSupplier: boolean;
   /** Already marked as ordered from this sheet. */
-  ordered: { id: number; qty: number | null } | null;
+  ordered: { id: number; qty: number | null; arrives: string } | null;
 };
 
 export type SheetGroup = {
@@ -191,13 +201,14 @@ export function orderSheet(w: World, analyses: ItemAnalysis[]): SheetGroup[] {
   const fromSheet = new Map(w.manualOrders.filter((m) => m.source === "order_sheet").map((m) => [m.itemCode, m]));
   const groups = new Map<string, SheetGroup>();
   const rank = (a: ItemAnalysis) => (a.order === "now" ? 0 : a.order === "soon" ? 1 : 2);
+  const rankOf = new Map(analyses.map((a) => [a.code, rank(a)]));
   const items = analyses
     .filter((a) => fromSheet.has(a.code) || ((a.order === "now" || a.order === "soon") && a.snoozedUntil === null))
     .sort((x, y) => rank(x) - rank(y) || x.item.displayName.localeCompare(y.item.displayName));
 
   for (const a of items) {
     const vendor = a.item.vendorCode;
-    const lead = w.input.settings.lead_times[vendor] ?? a.leadDays;
+    const lead = leadDaysFor(w.input.settings, vendor);
     const g =
       groups.get(vendor) ??
       (() => {
@@ -206,7 +217,9 @@ export function orderSheet(w: World, analyses: ItemAnalysis[]): SheetGroup[] {
           supplier: supplierInfo(w, vendor),
           arrives: dateText(arrivesOn, asOf),
           arrivesOn,
-          note: vendor === "BXE" ? "Ocean freight: check whether this fills a container before you send it, or add other Vietnam items to it." : null,
+          note: CONTAINER_SUPPLIERS.includes(vendor)
+            ? `Ocean freight: check whether this fills a container before you send it, or add other ${supplierInfo(w, vendor).shortName} items to it.`
+            : null,
           lines: [],
           done: false,
         };
@@ -223,15 +236,16 @@ export function orderSheet(w: World, analyses: ItemAnalysis[]): SheetGroup[] {
       unit: unitOf(a),
       suggested: a.status.callSupplier ? null : a.status.suggestedQty,
       callSupplier: !m && a.status.callSupplier,
-      ordered: m ? { id: m.id, qty: m.qty } : null,
+      ordered: m ? { id: m.id, qty: m.qty, arrives: dateText(m.eta, asOf) } : null,
     });
   }
   for (const g of groups.values()) {
     const withQty = g.lines.filter((l) => !l.callSupplier);
     g.done = withQty.length > 0 && withQty.every((l) => l.ordered !== null);
   }
-  const order = ["BXE", "AFS", "MNP", "DLC", "ASP", "OCN"];
-  return [...groups.values()].sort((x, y) => order.indexOf(x.supplier.code) - order.indexOf(y.supplier.code));
+  // Most urgent supplier first (one with an Order today line before one with only Order soon), then by name.
+  const urgency = (g: SheetGroup) => Math.min(...g.lines.map((l) => rankOf.get(l.code) ?? 2));
+  return [...groups.values()].sort((x, y) => urgency(x) - urgency(y) || x.supplier.name.localeCompare(y.supplier.name));
 }
 
 // ---------- Move from Harbor ----------
@@ -282,7 +296,7 @@ export function harborMoves(w: World, analyses: ItemAnalysis[]): HarborView {
       case "this_week":
         whenLabel = "This week";
         tone = "amber";
-        why = `New Bedford and Providence have ${q(m.near)}${m.committed > 0 ? ` (${Math.round(m.committed)} promised)` : ""}, and you sell about ${weekly.toLocaleString("en-US")} a week.`;
+        why = `New Bedford and Providence have ${q(m.near)}${m.committed > 0 ? ` (${q(m.committed)} promised)` : ""}, and you sell about ${q(weekly)} a week.`;
         break;
       case "by_date": {
         whenLabel = `By ${dateText(m.byDate!, asOf)}`;
@@ -323,7 +337,7 @@ export function harborMoves(w: World, analyses: ItemAnalysis[]): HarborView {
     ? `${cases.toLocaleString("en-US")} cases, about ${pallets} ${pallets === 1 ? "pallet" : "pallets"} freed${
         rate !== null ? `, saving ${money(pallets * rate)} a month` : ". Add the rent per pallet in Settings to see the saving"
       }.`
-    : "nothing yet. Press “Plan this move” on any row.";
+    : "nothing yet. Press “Add to move list” on any row.";
 
   const dontMove = analyses
     .filter((a) => a.stuck.atRiskQty > 0 && a.stuck.harbor.qty > 0)
@@ -424,11 +438,10 @@ export function changes(w: World, analyses: ItemAnalysis[]): ChangesView {
     due: c.dueNotHere.map((x) => {
       const a = byCode.get(x.itemCode)!;
       const sup = SUPPLIER_NAMES[x.po.vendorCode]?.replace(/ \(.*\)$/, "") ?? x.po.vendorCode;
-      const weeks = Math.round(diffDays(x.po.orderDate, asOf) / 7);
       return {
         code: x.itemCode,
         name: a.item.displayName,
-        text: `${q(x.itemCode, x.po.openQty)} from ${sup}, ordered ${weeks} weeks ago${x.po.vendorExpectedDate ? ` (they said ${d(x.po.vendorExpectedDate)})` : ""}`,
+        text: `${q(x.itemCode, x.po.openQty)} from ${sup}, ordered ${agoText(x.po.orderDate, asOf)}${x.po.vendorExpectedDate ? ` (they said ${d(x.po.vendorExpectedDate)})` : ""}`,
       };
     }),
     olderLate: lateLines(analyses, asOf).filter((l) => !dueCodes.has(l.po.poNo) && !isSettled(l.po)).length,

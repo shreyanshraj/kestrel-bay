@@ -3,18 +3,19 @@
 // Order sheet: everything to order today or soon, grouped by supplier, ready to copy or email.
 
 import { useState } from "react";
+import { COMPANY, signature } from "@/lib/company";
 import { fmtShort } from "@/lib/dates";
 import type { SheetGroup } from "@/lib/views/extras";
 import { ItemLink } from "./ItemLink";
 import { api, enc, useScreen } from "./screen";
-import { Badge, Button } from "./ui";
+import { Badge, Button, copyText } from "./ui";
 
 export function OrderSheetTab({ groups }: { groups: SheetGroup[] }) {
   return (
     <div className="flex flex-col gap-3.5 p-4">
       <p className="text-[14px] text-ink-2">
         Everything marked <b>Order today</b> or <b>Order soon</b>, grouped by supplier. Change any amount, then copy or email the order. When you’ve sent it, press{" "}
-        <b>Mark as ordered</b> and the items move to Handled.
+        <b>Mark as ordered</b> and they’ll show as already ordered.
       </p>
       {groups.map((g) => (
         <Group key={g.supplier.code} g={g} />
@@ -25,11 +26,11 @@ export function OrderSheetTab({ groups }: { groups: SheetGroup[] }) {
 }
 
 function Group({ g }: { g: SheetGroup }) {
-  const { act, asOf } = useScreen();
+  const { act, asOf, busy } = useScreen();
   const [qty, setQty] = useState<Record<string, string>>(() =>
     Object.fromEntries(g.lines.map((l) => [l.code, l.suggested ? String(l.suggested) : ""])),
   );
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
   const open = g.lines.filter((l) => !l.callSupplier && !l.ordered);
   const toSend = open
     .map((l) => ({ line: l, n: Number((qty[l.code] ?? "").replace(/,/g, "")) }))
@@ -44,11 +45,9 @@ function Group({ g }: { g: SheetGroup }) {
     "",
     "Please confirm the quantities and ship date.",
     "",
-    "Thank you,",
-    "Dana Okafor",
-    "Kestrel Bay Seafood",
+    signature(),
   ].join("\n");
-  const subject = `Kestrel Bay Seafood: new order, ${fmtShort(asOf)}`;
+  const subject = `${COMPANY.name}: new order, ${fmtShort(asOf)}`;
   const mailto = g.supplier.email ? `mailto:${g.supplier.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}` : null;
 
   return (
@@ -63,7 +62,12 @@ function Group({ g }: { g: SheetGroup }) {
         {g.done ? (
           <div className="text-[14px] font-semibold text-green">
             Marked as ordered.{" "}
-            <Button variant="link" className="text-[14px]" onClick={() => act(() => api("DELETE", `/api/order-sheet/${enc(g.supplier.code)}/mark-ordered`), "Undone. The items are back on the list.")}>
+            <Button
+              variant="link"
+              className="text-[14px]"
+              disabled={busy}
+              onClick={() => act(() => api("DELETE", `/api/order-sheet/${enc(g.supplier.code)}/mark-ordered`), "Undone. The items are back on the list.")}
+            >
               Undo
             </Button>
           </div>
@@ -72,12 +76,9 @@ function Group({ g }: { g: SheetGroup }) {
             <Button
               className="text-[14px]"
               disabled={!toSend.length}
-              onClick={async () => {
-                await navigator.clipboard?.writeText(text).catch(() => {});
-                setCopied(true);
-              }}
+              onClick={async () => setCopied((await copyText(text)) ? "yes" : "failed")}
             >
-              {copied ? "Copied" : "Copy order"}
+              {copied === "yes" ? "Copied" : "Copy order"}
             </Button>
             {mailto && toSend.length > 0 && (
               <a href={mailto} className="inline-flex min-h-11 items-center rounded-lg border border-field bg-white px-4 text-[14px] font-semibold text-ink no-underline hover:bg-panel">
@@ -87,12 +88,16 @@ function Group({ g }: { g: SheetGroup }) {
             <Button
               variant="primary"
               className="text-[14px]"
-              disabled={!toSend.length || bad}
+              disabled={!toSend.length || bad || busy}
               onClick={() =>
                 act(
-                  () => api("POST", `/api/order-sheet/${enc(g.supplier.code)}/mark-ordered`, { lines: toSend.map(({ line, n }) => ({ item: line.code, qty: n })) }),
+                  () =>
+                    api<{ batch: string }>("POST", `/api/order-sheet/${enc(g.supplier.code)}/mark-ordered`, {
+                      lines: toSend.map(({ line, n }) => ({ item: line.code, qty: n })),
+                    }),
                   `Marked as ordered: ${toSend.length} ${toSend.length === 1 ? "item" : "items"} from ${g.supplier.shortName}, arriving about ${g.arrives}.`,
-                  () => api("DELETE", `/api/order-sheet/${enc(g.supplier.code)}/mark-ordered`),
+                  // Undo removes only what this press added, not orders marked earlier.
+                  ({ batch }) => api("DELETE", `/api/order-sheet/${enc(g.supplier.code)}/mark-ordered?batch=${enc(batch)}`),
                 )
               }
             >
@@ -101,6 +106,18 @@ function Group({ g }: { g: SheetGroup }) {
           </div>
         )}
       </div>
+      {copied === "failed" && (
+        <div role="alert" className="border-b border-line bg-red-soft px-4 py-2.5 text-[13px] text-red">
+          Couldn’t copy: this browser didn’t allow it.{" "}
+          {mailto ? (
+            <>
+              Use <b>Email it</b> instead.
+            </>
+          ) : (
+            "Type the amounts into your email instead."
+          )}
+        </div>
+      )}
       {g.lines.map((l) => (
         <div key={l.code} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-soft px-4 py-3 first:border-t-0">
           <div className="basis-[120px] shrink-0">
@@ -111,7 +128,7 @@ function Group({ g }: { g: SheetGroup }) {
           </div>
           {l.ordered ? (
             <div className="num text-[14px] text-blue">
-              Ordered {l.ordered.qty ? `${l.ordered.qty.toLocaleString("en-US")} ${l.unit}` : ""}, arriving about {g.arrives}
+              Ordered{l.ordered.qty ? ` ${l.ordered.qty.toLocaleString("en-US")} ${l.unit}` : ""}, arriving about {l.ordered.arrives}
             </div>
           ) : l.callSupplier ? (
             <div className="text-[14px] font-medium text-red">Don’t reorder yet: check on the late shipment first</div>
@@ -122,7 +139,7 @@ function Group({ g }: { g: SheetGroup }) {
                 value={qty[l.code] ?? ""}
                 onChange={(e) => {
                   setQty({ ...qty, [l.code]: e.target.value });
-                  setCopied(false);
+                  setCopied(null);
                 }}
                 inputMode="numeric"
                 className="min-h-10 w-[90px] rounded-md border border-field px-2 text-right text-[15px] outline-none focus:border-teal"
@@ -135,7 +152,7 @@ function Group({ g }: { g: SheetGroup }) {
           )}
         </div>
       ))}
-      {g.note && <div className="border-t border-line-soft bg-[#FFFBF2] px-4 py-2.5 text-[13px] text-amber">{g.note}</div>}
+      {g.note && <div className="border-t border-line-soft bg-amber-tint px-4 py-2.5 text-[13px] text-amber">{g.note}</div>}
     </div>
   );
 }

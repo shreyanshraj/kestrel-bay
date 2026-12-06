@@ -2,16 +2,17 @@
 
 // Small shared pieces: status badges, buttons, the slide-in panel and the dialog.
 
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type RefObject } from "react";
 import type { Tone } from "@/lib/views/format";
 
+/** Every tone is a set of theme colours (app/globals.css), so the screen has one palette. */
 export const TONES: Record<Tone, { bg: string; fg: string; dot: string; border: string }> = {
-  red: { bg: "#FDE7E4", fg: "#9A1C0E", dot: "#C4320A", border: "#F1C4BC" },
-  amber: { bg: "#FFF1D6", fg: "#7A4A00", dot: "#C77700", border: "#EBD3A6" },
-  green: { bg: "#E4F0EC", fg: "#1E5A4E", dot: "#2E7D6B", border: "#BFDAD2" },
-  blue: { bg: "#E8ECF5", fg: "#2D3E73", dot: "#4058A8", border: "#C9D1E6" },
-  purple: { bg: "#ECE9F7", fg: "#4A3F8C", dot: "#4A3F8C", border: "#DCD7EE" },
-  grey: { bg: "#EEF0EC", fg: "#3E4845", dot: "#8A938F", border: "#E1E4DF" },
+  red: { bg: "var(--color-red-soft)", fg: "var(--color-red)", dot: "var(--color-red-dot)", border: "var(--color-red-border)" },
+  amber: { bg: "var(--color-amber-soft)", fg: "var(--color-amber)", dot: "var(--color-amber-dot)", border: "var(--color-amber-border)" },
+  green: { bg: "var(--color-green-soft)", fg: "var(--color-green)", dot: "var(--color-green-dot)", border: "var(--color-green-border)" },
+  blue: { bg: "var(--color-blue-soft)", fg: "var(--color-blue)", dot: "var(--color-blue-dot)", border: "var(--color-blue-border)" },
+  purple: { bg: "var(--color-purple-soft)", fg: "var(--color-purple)", dot: "var(--color-purple-dot)", border: "var(--color-purple-border)" },
+  grey: { bg: "var(--color-grey-soft)", fg: "var(--color-ink-2)", dot: "var(--color-grey-dot)", border: "var(--color-line)" },
 };
 
 export function Badge({ tone, label, dot = true, small = false }: { tone: Tone; label: string; dot?: boolean; small?: boolean }) {
@@ -30,16 +31,19 @@ export function Badge({ tone, label, dot = true, small = false }: { tone: Tone; 
 type Variant = "primary" | "secondary" | "outline" | "link" | "danger-link";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "min-h-11 px-4 rounded-lg bg-teal text-white font-semibold hover:bg-teal-dark disabled:bg-[#9AAAA7] disabled:cursor-not-allowed",
+  primary: "min-h-11 px-4 rounded-lg bg-teal text-white font-semibold hover:bg-teal-dark disabled:bg-teal-disabled disabled:cursor-not-allowed",
   secondary: "min-h-11 px-4 rounded-lg border border-field bg-white text-ink font-medium hover:bg-panel disabled:text-muted disabled:cursor-not-allowed",
-  outline: "min-h-11 px-3.5 rounded-lg border border-teal bg-white text-teal font-semibold text-[14px] hover:bg-teal-soft",
-  link: "p-0 text-teal underline underline-offset-2 hover:text-teal-dark",
-  "danger-link": "min-h-8 px-1 text-red text-[13px] underline hover:text-[#6E1409]",
+  outline: "min-h-11 px-3.5 rounded-lg border border-teal bg-white text-teal font-semibold text-[14px] hover:bg-teal-soft disabled:opacity-60 disabled:cursor-not-allowed",
+  link: "p-0 text-teal underline underline-offset-2 hover:text-teal-dark disabled:opacity-60 disabled:cursor-not-allowed",
+  "danger-link": "min-h-8 px-1 text-red text-[13px] underline hover:text-red-dark disabled:opacity-60 disabled:cursor-not-allowed",
 };
 
 export function Button({ variant = "secondary", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
   return <button type="button" {...props} className={`cursor-pointer ${VARIANTS[variant]} ${className}`} />;
 }
+
+/** The underlined teal style for an item name that opens its panel. */
+export const ITEM_LINK = "cursor-pointer text-left font-semibold text-teal underline decoration-link-underline underline-offset-[3px] hover:text-teal-dark";
 
 const inputBase = "block w-full min-h-11 rounded-lg border bg-white px-2.5 text-[15px] text-ink outline-none focus:ring-2 focus:ring-teal/20";
 
@@ -77,31 +81,80 @@ export function CloseButton({ onClick, label = "Close" }: { onClick: () => void;
   );
 }
 
-/** Close on Escape, and keep the page behind from scrolling. */
-function useOverlay(onClose: () => void) {
+// ---------- Overlays: a stack, so Escape and focus only ever belong to the top one ----------
+
+const stack: symbol[] = [];
+let savedOverflow = "";
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * While open: Escape closes only the top overlay, Tab stays inside it, the page behind doesn't
+ * scroll (restored when the last overlay closes), and focus goes back where it was on close.
+ */
+function useOverlay(onClose: () => void, box: RefObject<HTMLElement | null>) {
   const close = useRef(onClose);
   useEffect(() => {
     close.current = onClose;
   });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    const id = Symbol("overlay");
+    const returnTo = document.activeElement as HTMLElement | null;
+    if (stack.length === 0) {
+      savedOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    stack.push(id);
+    // Keep a field the overlay focused itself (autoFocus); otherwise focus the overlay.
+    if (box.current && !box.current.contains(document.activeElement)) box.current.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (stack[stack.length - 1] !== id) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close.current();
+        return;
+      }
+      if (e.key !== "Tab" || !box.current) return;
+      const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inside = box.current.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener("keydown", onKey);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
+      const i = stack.indexOf(id);
+      if (i !== -1) stack.splice(i, 1);
+      if (stack.length === 0) document.body.style.overflow = savedOverflow;
+      if (returnTo && document.contains(returnTo)) returnTo.focus();
     };
-  }, []);
+  }, [box]);
 }
 
 /** Slides in from the right; full width on a phone. */
 export function Drawer({ label, onClose, children, footer }: { label: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
-  useOverlay(onClose);
+  const box = useRef<HTMLElement>(null);
+  useOverlay(onClose, box);
   return (
     <div className="fixed inset-0 z-20 flex justify-end">
-      <button type="button" aria-label={`Close ${label}`} onClick={onClose} className="absolute inset-0 cursor-pointer bg-[rgba(23,32,29,0.35)]" />
-      <aside role="dialog" aria-modal="true" aria-label={label} className="relative flex h-full w-full max-w-[640px] flex-col bg-white shadow-[-8px_0_24px_rgba(0,0,0,0.12)]">
+      <button type="button" tabIndex={-1} aria-label={`Close ${label}`} onClick={onClose} className="absolute inset-0 cursor-pointer bg-[rgba(23,32,29,0.35)]" />
+      <aside
+        ref={box}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        className="relative flex h-full w-full max-w-[640px] flex-col bg-white shadow-[-8px_0_24px_rgba(0,0,0,0.12)] outline-none"
+      >
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-5 sm:p-6">{children}</div>
         {footer}
       </aside>
@@ -110,15 +163,18 @@ export function Drawer({ label, onClose, children, footer }: { label: string; on
 }
 
 export function Dialog({ label, onClose, children, width = 440 }: { label: string; onClose: () => void; children: ReactNode; width?: number }) {
-  useOverlay(onClose);
+  const box = useRef<HTMLDivElement>(null);
+  useOverlay(onClose, box);
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4">
-      <button type="button" aria-label="Cancel" onClick={onClose} className="absolute inset-0 cursor-pointer bg-[rgba(23,32,29,0.45)]" />
+      <button type="button" tabIndex={-1} aria-label="Cancel" onClick={onClose} className="absolute inset-0 cursor-pointer bg-[rgba(23,32,29,0.45)]" />
       <div
+        ref={box}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        className="relative flex max-h-[92vh] w-full flex-col gap-3.5 overflow-y-auto rounded-xl bg-white p-6 shadow-[0_12px_32px_rgba(0,0,0,0.2)]"
+        className="relative flex max-h-[92vh] w-full flex-col gap-3.5 overflow-y-auto rounded-xl bg-white p-6 shadow-[0_12px_32px_rgba(0,0,0,0.2)] outline-none"
         style={{ maxWidth: width }}
       >
         {children}
@@ -146,4 +202,15 @@ export function StatCell({ label, value, sub, valueColor, showLabel }: { label: 
       {sub && <div className="text-[13px] text-muted">{sub}</div>}
     </div>
   );
+}
+
+/** Copy text; says whether it worked (no clipboard on an insecure page, or permission refused). */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }

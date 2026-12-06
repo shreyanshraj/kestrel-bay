@@ -1,7 +1,8 @@
 // Writing the cleaned exports (used by scripts/load.ts, and by tests on an in-memory database).
 
-import { sql } from "drizzle-orm";
+import { inArray, isNull, sql } from "drizzle-orm";
 import type { CleanData } from "../clean/clean";
+import { manualOrderRetired } from "../engine/orders";
 import { DEFAULT_SETTINGS } from "../settings";
 import type { AnyDb } from "./client";
 import * as t from "./schema";
@@ -21,9 +22,14 @@ export async function seedSettings(db: AnyDb): Promise<void> {
     .onConflictDoNothing();
 }
 
-/** Replace the source tables in one transaction. User tables are never touched. */
-export async function writeSourceTables(db: AnyDb, data: CleanData): Promise<void> {
-  await db.transaction(async (tx) => {
+/**
+ * Replace the source tables in one transaction. User tables are never touched, except that an
+ * order Dana recorded by hand is retired (cleared, not deleted) once the new export has the real
+ * order or a stock count that already includes it, so it's never counted twice.
+ * Returns how many of her orders were retired.
+ */
+export async function writeSourceTables(db: AnyDb, data: CleanData): Promise<number> {
+  return db.transaction(async (tx) => {
     await tx.execute(sql`truncate table items, vendors, lots, sales_lines, po_lines, load_report restart identity`);
     const insert = async <T extends Parameters<typeof tx.insert>[0]>(table: T, rows: T["$inferInsert"][]) => {
       for (let i = 0; i < rows.length; i += CHUNK) await tx.insert(table).values(rows.slice(i, i + CHUNK));
@@ -34,5 +40,15 @@ export async function writeSourceTables(db: AnyDb, data: CleanData): Promise<voi
     await insert(t.salesLines, data.salesLines);
     await insert(t.poLines, data.poLines);
     await insert(t.loadReport, data.report);
+
+    const open = await tx.select().from(t.manualOrders).where(isNull(t.manualOrders.clearedAt));
+    const retired = open
+      .filter((m) => {
+        const placedOn = m.placedOn ?? m.createdAt.toISOString().slice(0, 10);
+        return manualOrderRetired({ itemCode: m.itemCode, eta: m.eta, placedOn }, data.poLines, data.snapshotDate) !== null;
+      })
+      .map((m) => m.id);
+    if (retired.length) await tx.update(t.manualOrders).set({ clearedAt: sql`now()` }).where(inArray(t.manualOrders.id, retired));
+    return retired.length;
   });
 }

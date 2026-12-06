@@ -12,7 +12,8 @@ import { DATA_DIR, readRawFiles } from "../lib/clean/readFiles";
 import { makeDb } from "../lib/db/client";
 import * as t from "../lib/db/schema";
 import { seedSettings, writeSourceTables } from "../lib/db/write";
-import { DEFAULT_SETTINGS } from "../lib/settings";
+import { DEFAULT_SETTINGS, missingSupplierSettings } from "../lib/settings";
+import { loadSettings } from "../lib/world";
 
 async function main() {
   const asOf = getAsOf();
@@ -25,7 +26,19 @@ async function main() {
 
     console.log(`Reading ${DATA_DIR} (as of ${asOf})...`);
     const data = cleanAll(readRawFiles(DATA_DIR), { asOf, oneOffCustomers });
-    await writeSourceTables(db, data);
+
+    // Every supplier the screen will need must have a delivery time (and an order cycle, for
+    // suppliers of frozen items) before anything is written.
+    const openPoVendors = data.poLines.filter((p) => p.status === "open").map((p) => p.vendorCode);
+    const missing = missingSupplierSettings(await loadSettings(db), data.items, openPoVendors);
+    if (missing.length) {
+      throw new Error(
+        `No delivery time or order cycle for supplier ${missing.join(", ")}. ` +
+          "Add them to DEFAULT_LEAD_TIMES and DEFAULT_ORDER_CYCLE_DAYS in lib/settings.ts, then load again. Nothing was changed.",
+      );
+    }
+
+    const retired = await writeSourceTables(db, data);
 
     const counts = await Promise.all(
       ([
@@ -38,6 +51,7 @@ async function main() {
       ] as const).map(async ([name, table]) => `${name} ${(await db.select({ n: count() }).from(table))[0].n}`),
     );
     console.log(`Loaded: ${counts.join(", ")}. Stock snapshot ${data.snapshotDate}.`);
+    if (retired) console.log(`Retired ${retired} order(s) Dana recorded by hand: the real order or the stock count now has them.`);
     console.log("\nWhat we left out, and why:");
     for (const r of data.report) console.log(`  ${String(r.value).padStart(8)}  ${r.label}${r.detail ? `\n            ${r.detail}` : ""}`);
   } finally {

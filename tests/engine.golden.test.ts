@@ -82,13 +82,14 @@ describe.skipIf(!hasData)("engine on the real exports", () => {
     expect(get("TIL-FIL").stuck).toMatchObject({ notSelling: true, atRiskQty: 140 });
   });
 
-  it("free to sell: SAL-POR6 nothing, SAL-POR8 320 until its lot crosses the line on Nov 30", () => {
+  it("available for new orders: SAL-POR6 nothing; SAL-POR8 320, and it sells the old stock first", () => {
     expect(get("SAL-POR6").stock.onHand).toBe(0);
     const p8 = get("SAL-POR8");
     expect(p8.stock).toMatchObject({ onHand: 320, pastLine: 380, expired: 60 });
+    // Its old stock covers it, so the dates count that stock until it expires instead of dropping it at the 6-month line.
+    expect(p8.countsOldStock).toBe(true);
     const nov30 = p8.projection.days.find((d) => d.date === "2026-11-30")!;
-    expect(nov30.crossedLine).toBeGreaterThan(0);
-    expect(nov30.stock).toBe(0);
+    expect(nov30.stock).toBeGreaterThan(0);
   });
 
   it("stuck: SAL-POR6 all 1,350 cases ≈ $81,232 too old; SAL-POR8 past-line, expired and leftover", () => {

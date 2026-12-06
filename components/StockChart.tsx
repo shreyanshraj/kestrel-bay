@@ -54,8 +54,8 @@ export function StockChart({
           const holidays = s.name === "Holidays";
           return (
             <g key={s.start}>
-              <rect x={x1} y={0} width={x2 - x1} height={BOT} fill={holidays ? "#FBF3E4" : "#EEF1F8"} />
-              <text x={x1 + 4} y={12} fontSize={11} fill={holidays ? "#7A4A00" : "#2D3E73"}>
+              <rect x={x1} y={0} width={x2 - x1} height={BOT} fill={holidays ? "var(--color-band-holidays)" : "var(--color-band-lent)"} />
+              <text x={x1 + 4} y={12} fontSize={11} fill={holidays ? "var(--color-amber)" : "var(--color-blue)"}>
                 {s.name}
               </text>
             </g>
@@ -63,23 +63,23 @@ export function StockChart({
         })}
         {[max / 2, max].map((v) => (
           <g key={v}>
-            <line x1={0} x2={W} y1={y(v)} y2={y(v)} stroke="#EEF0EC" />
-            <text x={W - 2} y={y(v) - 3} fontSize={10} fill="#8A938F" textAnchor="end">
+            <line x1={0} x2={W} y1={y(v)} y2={y(v)} stroke="var(--color-line-soft)" />
+            <text x={W - 2} y={y(v) - 3} fontSize={10} fill="var(--color-grey-dot)" textAnchor="end">
               {v.toLocaleString("en-US")}
             </text>
           </g>
         ))}
-        <path d={path(pts.map((p) => p.safety))} fill="none" stroke="#C77700" strokeWidth={1.5} strokeDasharray="5 4" />
-        <path d={`${line} L${xDate(pts[pts.length - 1].date)} ${BOT} L0 ${BOT} Z`} fill="#0E5A5F" fillOpacity={0.08} />
-        {hasAlt && <path d={path(pts.map((p) => p.ifHoldPasses ?? 0))} fill="none" stroke="#4058A8" strokeWidth={2} strokeDasharray="6 4" />}
-        <path d={line} fill="none" stroke="#0E5A5F" strokeWidth={3} strokeLinejoin="round" />
+        <path d={path(pts.map((p) => p.safety))} fill="none" stroke="var(--color-amber-dot)" strokeWidth={1.5} strokeDasharray="5 4" />
+        <path d={`${line} L${xDate(pts[pts.length - 1].date)} ${BOT} L0 ${BOT} Z`} fill="var(--color-teal)" fillOpacity={0.08} />
+        {hasAlt && <path d={path(pts.map((p) => p.ifHoldPasses ?? 0))} fill="none" stroke="var(--color-blue-dot)" strokeWidth={2} strokeDasharray="6 4" />}
+        <path d={line} fill="none" stroke="var(--color-teal)" strokeWidth={3} strokeLinejoin="round" />
         {existing.map((o, i) => {
           const x = xDate(o.date);
           return (
             <g key={o.date}>
-              <line x1={x} x2={x} y1={0} y2={BOT} stroke="#17201D" strokeWidth={1.5} strokeDasharray="2 3" />
+              <line x1={x} x2={x} y1={0} y2={BOT} stroke="var(--color-ink)" strokeWidth={1.5} strokeDasharray="2 3" />
               {i === 0 && (
-                <text x={x > 480 ? x - 4 : x + 4} y={44} fontSize={11} fill="#17201D" textAnchor={x > 480 ? "end" : "start"}>
+                <text x={x > 480 ? x - 4 : x + 4} y={44} fontSize={11} fill="var(--color-ink)" textAnchor={x > 480 ? "end" : "start"}>
                   already ordered
                 </text>
               )}
@@ -88,15 +88,15 @@ export function StockChart({
         })}
         {orderX >= 0 && orderX <= W && (
           <g>
-            <line x1={orderX} x2={orderX} y1={0} y2={BOT} stroke="#9A1C0E" strokeWidth={2} />
-            <text x={orderX > 420 ? orderX - 4 : orderX + 4} y={28} fontSize={11} fill="#9A1C0E" textAnchor={orderX > 420 ? "end" : "start"}>
+            <line x1={orderX} x2={orderX} y1={0} y2={BOT} stroke="var(--color-red)" strokeWidth={2} />
+            <text x={orderX > 420 ? orderX - 4 : orderX + 4} y={28} fontSize={11} fill="var(--color-red)" textAnchor={orderX > 420 ? "end" : "start"}>
               {orderLabel}
             </text>
           </g>
         )}
-        <line x1={0} x2={W} y1={BOT} y2={BOT} stroke="#CDD2CC" />
+        <line x1={0} x2={W} y1={BOT} y2={BOT} stroke="var(--color-field)" />
         {ticks.map((p, i) => (
-          <text key={p.date} x={xDate(p.date)} y={188} fontSize={11} fill="#5B6662" textAnchor={i === 0 ? "start" : "middle"}>
+          <text key={p.date} x={xDate(p.date)} y={188} fontSize={11} fill="var(--color-muted)" textAnchor={i === 0 ? "start" : "middle"}>
             {fmtShort(p.date, year)}
           </text>
         ))}
@@ -122,7 +122,7 @@ export function StockChart({
         )}
         {hasAlt && (
           <span className="flex items-center gap-1.5">
-            <span className="w-[18px] border-t-2 border-dashed border-[#4058A8]" />
+            <span className="w-[18px] border-t-2 border-dashed border-blue-dot" />
             {altLabel}
           </span>
         )}

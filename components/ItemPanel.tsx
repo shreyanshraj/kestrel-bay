@@ -3,13 +3,14 @@
 // The detail panel that slides in when Dana clicks an item: why the row says what it says,
 // and everything she can tell the app about the item.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { COMPANY } from "@/lib/company";
 import { fmtShort } from "@/lib/dates";
 import type { ItemDetail } from "@/lib/views/item";
 import type { NeedRow, StuckRow } from "@/lib/views/rows";
 import { StockChart } from "./StockChart";
 import { PlanButtons } from "./StuckList";
-import { api, enc, useScreen, type PanelMode } from "./screen";
+import { api, enc, isAbort, useScreen, type PanelMode } from "./screen";
 import { Badge, Button, CloseButton, Drawer, inputClass, Label, TONES } from "./ui";
 
 export function ItemPanel({ code, mode, onMode, onClose }: { code: string; mode: PanelMode; onMode: (m: PanelMode) => void; onClose: () => void }) {
@@ -19,13 +20,12 @@ export function ItemPanel({ code, mode, onMode, onClose }: { code: string; mode:
 
   useEffect(() => {
     const ctl = new AbortController();
-    api<ItemDetail>("GET", `/api/items/${enc(code)}`)
+    api<ItemDetail>("GET", `/api/items/${enc(code)}`, undefined, ctl.signal)
       .then((d) => {
-        if (ctl.signal.aborted) return;
         setDetail(d);
         setError(null);
       })
-      .catch((e: Error) => !ctl.signal.aborted && setError(e.message));
+      .catch((e: Error) => !isAbort(e) && !ctl.signal.aborted && setError(e.message));
     return () => ctl.abort();
   }, [code, version]);
 
@@ -83,16 +83,11 @@ function OrderView({ d, row, onStuckView, onClose }: { d: ItemDetail; row: NeedR
         </div>
       )}
 
-      <section className="rounded-lg border border-[#D5E3E1] bg-teal-soft px-4 py-3.5">
-        <h3 className="mb-1 text-[14px] font-bold text-teal">What’s going on</h3>
-        <p className="text-[15px] leading-[1.55]">{d.why}</p>
-      </section>
+      <WhatsGoingOn tone="teal" short={d.summary} action={d.action} full={d.why} />
 
-      {d.stuck && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#DCD7EE] bg-[#F7F5FC] px-3 py-2.5 text-[14px]">
-          <span className="flex-1">
-            {d.stuck.qty.value} of this {d.stuck.qty.value.startsWith("1 ") ? "is" : "are"} under Too much, or getting old ({d.stuck.atRisk.label}).
-          </span>
+      {d.stuckNote && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-purple-border bg-purple-tint px-3 py-2.5 text-[14px]">
+          <span className="flex-1">{d.stuckNote}</span>
           <Button variant="link" className="text-[14px]" onClick={onStuckView}>
             See it
           </Button>
@@ -161,7 +156,7 @@ function OrderView({ d, row, onStuckView, onClose }: { d: ItemDetail; row: NeedR
 }
 
 function Lots({ d, title, footnote }: { d: ItemDetail; title: string; footnote?: string }) {
-  const { act } = useScreen();
+  const { act, busy } = useScreen();
   return (
     <section>
       <h3 className="mb-1.5 text-[16px] font-semibold">{title}</h3>
@@ -170,33 +165,34 @@ function Lots({ d, title, footnote }: { d: ItemDetail; title: string; footnote?:
       ) : (
         <div className="rounded-lg border border-line">
           {d.lots.map((l, i) => (
-            <div key={`${l.lotNo}-${i}`} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-[14px] ${i ? "border-t border-line-soft" : ""}`} style={{ color: l.counted ? undefined : "#7A8480" }}>
+            <div key={`${l.lotNo}-${i}`} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-[14px] ${i ? "border-t border-line-soft" : ""}`} style={{ color: l.counted ? undefined : "var(--color-uncounted)" }}>
               <div className="min-w-0 flex-[1_1_300px]">
                 <div className="flex flex-wrap gap-x-3">
                   <span className="w-[110px] font-semibold">{l.location}</span>
                   <span className="num w-[90px]">{l.qty}</span>
                   <span>{l.expires ? `good until ${l.expires}` : "no date"}</span>
                 </div>
-                {l.note && <div className="text-[13px]" style={{ color: l.counted ? "#5B6662" : undefined }}>{l.note}</div>}
+                {l.note && <div className={`text-[13px] ${l.counted ? "text-muted" : ""}`}>{l.note}</div>}
               </div>
               {l.hold === "held" && (
                 <Button
                   variant="outline"
                   className="min-h-9! shrink-0 px-2.5! text-[13px]!"
+                  disabled={busy}
                   onClick={() =>
                     act(
                       () => api("PUT", `/api/lots/${enc(l.lotNo)}/release`),
-                      `Marked released: ${l.qty} now count as stock you can sell.`,
+                      `Passed quality check: ${l.qty} now count as stock you can sell.`,
                       () => api("DELETE", `/api/lots/${enc(l.lotNo)}/release`),
                     )
                   }
                 >
-                  Mark released
+                  Passed quality check
                 </Button>
               )}
               {l.hold === "released" && (
-                <Button variant="link" className="shrink-0 text-[13px]" onClick={() => act(() => api("DELETE", `/api/lots/${enc(l.lotNo)}/release`), "Back on quality hold.")}>
-                  Undo release
+                <Button variant="link" className="shrink-0 text-[13px]" disabled={busy} onClick={() => act(() => api("DELETE", `/api/lots/${enc(l.lotNo)}/release`), "Back on quality hold.")}>
+                  Undo
                 </Button>
               )}
             </div>
@@ -209,12 +205,12 @@ function Lots({ d, title, footnote }: { d: ItemDetail; title: string; footnote?:
 }
 
 function Orders({ d }: { d: ItemDetail }) {
-  const { act } = useScreen();
+  const { act, busy } = useScreen();
   if (!d.openOrders.length && !d.manualOrders.length) return <p className="text-[14px] text-muted">Nothing on order right now.</p>;
   return (
     <div className="flex flex-col gap-1.5">
       {d.openOrders.map((o) => (
-        <div key={o.poNo} className="rounded-lg border border-line px-3 py-2.5 text-[14px]">
+        <div key={`${o.poNo}-${o.lineNo}`} className="rounded-lg border border-line px-3 py-2.5 text-[14px]">
           <div>
             <span className="num font-semibold">{o.qty}</span>{" "}
             <span className="text-muted">
@@ -227,9 +223,9 @@ function Orders({ d }: { d: ItemDetail }) {
         </div>
       ))}
       {d.manualOrders.map((m) => (
-        <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-[#C9D1E6] bg-[#F5F7FC] px-3 py-2.5 text-[14px] text-blue">
+        <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-border bg-blue-tint px-3 py-2.5 text-[14px] text-blue">
           <span className="flex-1">{m.text}</span>
-          <Button variant="danger-link" onClick={() => act(() => api("DELETE", `/api/manual-orders/${m.id}`), "Removed. The item is back on the list if it still needs ordering.")}>
+          <Button variant="danger-link" disabled={busy} onClick={() => act(() => api("DELETE", `/api/manual-orders/${m.id}`), "Removed. The item is back on the list if it still needs ordering.")}>
             Remove
           </Button>
         </div>
@@ -239,18 +235,19 @@ function Orders({ d }: { d: ItemDetail }) {
 }
 
 function ExpectedOrders({ d }: { d: ItemDetail }) {
-  const { act, asOf } = useScreen();
+  const { act, asOf, busy } = useScreen();
   const [qty, setQty] = useState("");
   const [date, setDate] = useState("");
   const [who, setWho] = useState("");
   const n = Number(qty.replace(/,/g, ""));
-  const canAdd = n > 0 && date >= asOf;
+  const canAdd = n > 0 && date >= asOf && date <= d.snoozeOptions.latest;
 
-  async function add() {
-    if (!canAdd) return;
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!canAdd || busy) return;
     const ok = await act(
       () => api("POST", `/api/items/${enc(d.code)}/expected-orders`, { qty: n, neededBy: date, customer: who.trim() || undefined }),
-      "Added. The dates and amounts now count this order.",
+      "Added on top of normal sales. The dates and amounts now count it.",
     );
     if (ok) {
       setQty("");
@@ -263,17 +260,18 @@ function ExpectedOrders({ d }: { d: ItemDetail }) {
     <section>
       <h3 className="mb-1 text-[16px] font-semibold">Expecting a big order?</h3>
       <p className="mb-2 text-[14px] text-muted">
-        Add a one-off order you know is coming, like a cruise line or a new store opening. It’s counted on top of normal sales, and the chart and dates above update.
+        Add a one-off order you know is coming, like a large catering job or a new store opening. It’s counted on top of normal sales (not instead of them), and the
+        chart and dates above update.
       </p>
       {d.expectedOrders.map((e) => (
-        <div key={e.id} className="mb-1.5 flex items-center gap-2 rounded-lg border border-[#DCD7EE] bg-[#F7F5FC] px-3 py-2 text-[14px]">
+        <div key={e.id} className="mb-1.5 flex items-center gap-2 rounded-lg border border-purple-border bg-purple-tint px-3 py-2 text-[14px]">
           <span className="flex-1">{e.text}</span>
-          <Button variant="danger-link" onClick={() => act(() => api("DELETE", `/api/expected-orders/${e.id}`), "Removed.")}>
+          <Button variant="danger-link" disabled={busy} onClick={() => act(() => api("DELETE", `/api/expected-orders/${e.id}`), "Removed.")}>
             Remove
           </Button>
         </div>
       ))}
-      <div className="flex flex-wrap items-end gap-2">
+      <form onSubmit={add} className="flex flex-wrap items-end gap-2">
         <Label text={`How many ${d.unit}`} className="w-[120px]">
           <input value={qty} onChange={(e) => setQty(e.target.value)} inputMode="numeric" className={inputClass()} />
         </Label>
@@ -281,32 +279,33 @@ function ExpectedOrders({ d }: { d: ItemDetail }) {
           <input type="date" value={date} min={asOf} max={d.snoozeOptions.latest} onChange={(e) => setDate(e.target.value)} className={inputClass()} />
         </Label>
         <Label text="Customer (optional)" className="min-w-[150px] flex-1">
-          <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="e.g. Atlantic Star" className={inputClass()} />
+          <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="e.g. a customer’s name" className={inputClass()} />
         </Label>
         <button
-          type="button"
-          disabled={!canAdd}
-          onClick={add}
-          className="min-h-11 cursor-pointer rounded-lg bg-purple px-4 font-semibold text-white disabled:cursor-not-allowed disabled:bg-[#A8A3BF]"
+          type="submit"
+          disabled={!canAdd || busy}
+          className="min-h-11 cursor-pointer rounded-lg bg-purple px-4 font-semibold text-white disabled:cursor-not-allowed disabled:bg-purple-disabled"
         >
           Add
         </button>
-      </div>
+      </form>
     </section>
   );
 }
 
+/** When a note was written, in the business's own time zone (not the browser's). */
 const noteTime = (iso: string) =>
-  new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: COMPANY.timeZone });
 
 function Notes({ d, placeholder }: { d: ItemDetail; placeholder: string }) {
-  const { act } = useScreen();
+  const { act, busy } = useScreen();
   const [draft, setDraft] = useState("");
   const [saved, setSaved] = useState(false);
   const canSave = draft.trim().length > 0;
 
-  async function save() {
-    if (!canSave) return;
+  async function save(e: { preventDefault: () => void }) {
+    e.preventDefault();
+    if (!canSave || busy) return;
     if (await act(() => api("POST", `/api/items/${enc(d.code)}/notes`, { text: draft.trim() }), null)) {
       setDraft("");
       setSaved(true);
@@ -317,13 +316,16 @@ function Notes({ d, placeholder }: { d: ItemDetail; placeholder: string }) {
     <section>
       <h3 className="mb-2 text-[16px] font-semibold">Notes</h3>
       {d.notes.map((n) => (
-        <div key={n.id} className="mb-1.5 flex items-start gap-2 rounded-lg border border-line bg-[#FAFBF9] px-3 py-2.5">
+        <div key={n.id} className="mb-1.5 flex items-start gap-2 rounded-lg border border-line bg-panel-soft px-3 py-2.5">
           <div className="min-w-0 flex-1">
             <div className="text-[14px] whitespace-pre-wrap">{n.text}</div>
-            <div className="mt-0.5 text-[12px] text-muted">Dana · {noteTime(n.createdAt)}</div>
+            <div className="mt-0.5 text-[12px] text-muted">
+              {COMPANY.buyer.firstName} · {noteTime(n.createdAt)}
+            </div>
           </div>
           <Button
             variant="danger-link"
+            disabled={busy}
             onClick={() =>
               act(
                 () => api("DELETE", `/api/notes/${n.id}`),
@@ -336,33 +338,39 @@ function Notes({ d, placeholder }: { d: ItemDetail; placeholder: string }) {
           </Button>
         </div>
       ))}
-      <Label text="Add a note">
-        <textarea
-          rows={3}
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setSaved(false);
-          }}
-          placeholder={placeholder}
-          className="block w-full resize-y rounded-lg border border-field px-2.5 py-2 text-[15px] outline-none focus:border-teal focus:ring-2 focus:ring-teal/20"
-        />
-      </Label>
-      <div className="mt-2 flex items-center justify-end gap-2.5">
-        <span role="status" className="text-[13px] font-medium text-green">
-          {saved ? "Note saved" : ""}
-        </span>
-        <Button variant="primary" disabled={!canSave} onClick={save}>
-          Save note
-        </Button>
-      </div>
+      <form onSubmit={save}>
+        <Label text="Add a note">
+          <textarea
+            rows={3}
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setSaved(false);
+            }}
+            onKeyDown={(e) => {
+              // A textarea needs Enter for new lines, so Ctrl/Cmd+Enter saves.
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save(e);
+            }}
+            placeholder={placeholder}
+            className="block w-full resize-y rounded-lg border border-field px-2.5 py-2 text-[15px] outline-none focus:border-teal focus:ring-2 focus:ring-teal/20"
+          />
+        </Label>
+        <div className="mt-2 flex items-center justify-end gap-2.5">
+          <span role="status" className="text-[13px] font-medium text-green">
+            {saved ? "Note saved" : ""}
+          </span>
+          <Button type="submit" variant="primary" disabled={!canSave || busy}>
+            Save note
+          </Button>
+        </div>
+      </form>
     </section>
   );
 }
 
-/** I've handled this, and "Remind me…" (snooze), with an optional note about what she did. */
+/** I've handled this, and "Hide for now", with an optional note about what she did. */
 function Actions({ d, row, onClose }: { d: ItemDetail; row: NeedRow | undefined; onClose: () => void }) {
-  const { act, openHandled } = useScreen();
+  const { act, busy, openHandled } = useScreen();
   const [note, setNote] = useState("");
   const [picking, setPicking] = useState(false);
   const [date, setDate] = useState("");
@@ -370,10 +378,13 @@ function Actions({ d, row, onClose }: { d: ItemDetail; row: NeedRow | undefined;
   const year = Number(d.asOf.slice(0, 4));
   const day = (iso: string) => fmtShort(iso, year);
 
-  async function snooze(until: string) {
+  const dateOk = date >= o.earliest && date <= o.latest;
+
+  async function hide(until: string) {
+    if (busy) return;
     const ok = await act(
       () => api("PUT", `/api/items/${enc(d.code)}/snooze`, { until, note: note.trim() || undefined }),
-      `Snoozed until ${day(until)}. It’s hidden from the list until then.`,
+      `Hidden until ${day(until)}. It’ll come back to the list then.`,
       () => api("DELETE", `/api/items/${enc(d.code)}/snooze`),
     );
     if (ok) onClose();
@@ -389,42 +400,79 @@ function Actions({ d, row, onClose }: { d: ItemDetail; row: NeedRow | undefined;
         </div>
       )}
       <div>
-        <h3 className="text-[16px] font-semibold">Remind me later</h3>
+        <h3 className="text-[16px] font-semibold">Hide for now</h3>
         {d.snoozedUntil ? (
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[14px]">
-            <span>{d.snoozeText}. It’s hidden from the list until then.</span>
-            <Button variant="link" className="text-[14px]" onClick={() => act(() => api("DELETE", `/api/items/${enc(d.code)}/snooze`), "Back on the list.")}>
-              Un-snooze
+            <span>{d.snoozeText}. It’ll come back to the list then.</span>
+            <Button variant="link" className="text-[14px]" disabled={busy} onClick={() => act(() => api("DELETE", `/api/items/${enc(d.code)}/snooze`), "Back on the list.")}>
+              Show it now
             </Button>
           </div>
         ) : (
-          <p className="mt-0.5 text-[14px] text-muted">Hides it from the list until the day you pick.</p>
+          <p className="mt-0.5 text-[14px] text-muted">Hides it from the list until the day you pick, then it comes back on its own.</p>
         )}
       </div>
       <Label text="What did you do about it? (optional, saved as a note)">
-        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Asked Maritime Northern to hold 150 cases" className={inputClass()} />
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={`e.g. Asked ${d.supplier.name} to hold 150 ${d.unit}`} className={inputClass()} />
       </Label>
       <div className="flex flex-wrap items-end gap-2">
-        <Button onClick={() => snooze(o.nextMonday)}>Remind me next Monday ({day(o.nextMonday)})</Button>
-        <Button onClick={() => snooze(o.inTwoWeeks)}>Remind me in 2 weeks ({day(o.inTwoWeeks)})</Button>
+        <Button disabled={busy} onClick={() => hide(o.nextMonday)}>
+          Hide until next Monday ({day(o.nextMonday)})
+        </Button>
+        <Button disabled={busy} onClick={() => hide(o.inTwoWeeks)}>
+          Hide for 2 weeks ({day(o.inTwoWeeks)})
+        </Button>
         {!picking ? (
           <Button onClick={() => setPicking(true)}>Pick a date</Button>
         ) : (
-          <div className="flex items-end gap-2">
-            <Label text="Remind me on" className="w-[170px]">
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (dateOk) hide(date);
+            }}
+          >
+            <Label text="Hide until" className="w-[170px]">
               <input type="date" autoFocus value={date} min={o.earliest} max={o.latest} onChange={(e) => setDate(e.target.value)} className={inputClass()} />
             </Label>
-            <Button variant="primary" disabled={!(date >= o.earliest && date <= o.latest)} onClick={() => snooze(date)}>
-              Snooze
+            <Button type="submit" variant="primary" disabled={!dateOk || busy}>
+              Hide
             </Button>
-          </div>
+          </form>
         )}
       </div>
     </section>
   );
 }
 
-// ---------- Too much, or getting old ----------
+// ---------- What's going on: the short version, with the full reasoning one click away ----------
+
+function WhatsGoingOn({ tone, short, action, full }: { tone: "teal" | "purple"; short: string; action: string | null; full: string }) {
+  const [open, setOpen] = useState(false);
+  const box = tone === "teal" ? "border-teal-border bg-teal-soft" : "border-purple-border bg-purple-tint";
+  const heading = tone === "teal" ? "text-teal" : "text-purple";
+  const hasMore = full.trim() !== short.trim();
+  return (
+    <section className={`rounded-lg border px-4 py-3.5 ${box}`}>
+      <h3 className={`mb-1 text-[14px] font-bold ${heading}`}>What’s going on</h3>
+      {open ? (
+        <p className="text-[15px] leading-[1.55]">{full}</p>
+      ) : (
+        <>
+          <p className="text-[15px] leading-[1.55]">{short}</p>
+          {action && <p className="mt-1 text-[15px] font-medium leading-[1.55] text-red">{action}</p>}
+        </>
+      )}
+      {hasMore && (
+        <Button variant="link" className="mt-1.5 text-[14px]" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "View details"}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+// ---------- Old or slow-moving stock ----------
 
 function StuckView({ d, stuck, onOrderView }: { d: ItemDetail; stuck: StuckRow; onOrderView: (() => void) | null }) {
   const h = stuck.harbor;
@@ -432,10 +480,7 @@ function StuckView({ d, stuck, onOrderView }: { d: ItemDetail; stuck: StuckRow; 
     h.qty <= 0 ? "None of it is at Harbor." : h.rent === null ? `About ${h.pallets} ${h.pallets === 1 ? "pallet" : "pallets"} at Harbor. Add the rent per pallet in Settings to see the cost.` : "";
   return (
     <>
-      <section className="rounded-lg border border-[#DCD7EE] bg-[#F4F2FA] px-4 py-3.5">
-        <h3 className="mb-1 text-[14px] font-bold text-purple">What’s going on</h3>
-        <p className="text-[15px] leading-[1.55]">{stuck.why}</p>
-      </section>
+      <WhatsGoingOn tone="purple" short={stuck.summary} action={null} full={stuck.why} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { label: "How much", value: stuck.qty.value, sub: stuck.qty.sub },
@@ -458,7 +503,7 @@ function StuckView({ d, stuck, onOrderView }: { d: ItemDetail; stuck: StuckRow; 
         <h3 className="mb-2 text-[16px] font-semibold">What do you want to do?</h3>
         <PlanButtons row={stuck} large />
       </section>
-      <Notes d={d} placeholder="e.g. Offer Seabright 15% off the February batch" />
+      <Notes d={d} placeholder="e.g. Offer a regular customer 15% off the February batch" />
       {onOrderView && (
         <div className="border-t border-line pt-3.5">
           <Button variant="link" className="text-[14px]" onClick={onOrderView}>

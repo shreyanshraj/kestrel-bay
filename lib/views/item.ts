@@ -1,19 +1,21 @@
 // The item detail panel: why the row says what it says, in Dana's words, plus the numbers behind it.
 
-import { addDays, diffDays, sixMonthLine, type ISODate } from "../dates";
+import { addDays, sixMonthLine, type ISODate } from "../dates";
 import type { ItemAnalysis } from "../engine/analyze";
+import { makeForecast } from "../engine/demand";
 import type { Projection } from "../engine/projection";
-import { LENT, SEASON_NAMES, seasonOn, type SeasonKey } from "../engine/seasons";
-import { effectiveBucket } from "../engine/stock";
+import { holidayWindow, lentWindow, SEASON_NAMES, type SeasonKey } from "../engine/seasons";
+import { byExpiry, effectiveBucket } from "../engine/stock";
 import { safetyStock } from "../engine/status";
 import type { ESale } from "../engine/types";
 import type { World } from "../world";
 import { accuracyLine } from "./extras";
-import { dateText, hasHave, isAre, leadText, LOCATION_NAMES, qtyText, unitWord, weeksText, type Tone } from "./format";
+import { dateText, hasHave, horizonText, isAre, isAreText, leadText, LOCATION_NAMES, qtyText, unitWord, weeksText, type Tone } from "./format";
 import {
   alreadyOrderedStat,
   flags,
   freeToSellStat,
+  handledText,
   orderStat,
   runsOutStat,
   shortAction,
@@ -33,15 +35,16 @@ export type ItemDetail = {
   asOf: ISODate;
   code: string;
   name: string;
-  description: string;
-  category: string;
   unit: "cases" | "lb";
   supplier: Supplier;
   status: ItemAnalysis["primary"];
   statusLabel: string;
   tone: Tone;
+  /** One sentence: the row's summary. Shown first in the panel. */
   summary: string;
-  /** "What's going on": a short paragraph. */
+  /** What to do, for items that run out before an order could arrive. */
+  action: string | null;
+  /** "What's going on" in full, behind "View details". */
   why: string;
   flags: Flag[];
   stats: Stat[];
@@ -51,19 +54,19 @@ export type ItemDetail = {
   seasons: string[];
   returns: { line: string; high: boolean; note: string } | null;
   chart: Chart;
-  projection: { date: ISODate; stock: number; arrived: number; demand: number }[];
   lots: LotRow[];
-  openOrders: { poNo: string; qty: string; placed: string; text: string; late: boolean; counted: boolean }[];
+  openOrders: { poNo: string; lineNo: number; qty: string; placed: string; text: string; late: boolean; counted: boolean }[];
   manualOrders: { id: number; text: string }[];
-  history: { weekStart: ISODate; counted: number; excluded: Partial<Record<ExcludedKind, number>> }[];
   notCounted: string;
   notes: { id: number; text: string; createdAt: string }[];
   expectedOrders: { id: number; qty: number; neededBy: ISODate; customer: string | null; text: string }[];
   snoozedUntil: ISODate | null;
   snoozeText: string | null;
-  /** For "Remind me next Monday / in 2 weeks / Pick a date". */
+  /** For "Hide until next Monday / for 2 weeks / Pick a date". */
   snoozeOptions: { nextMonday: ISODate; inTwoWeeks: ISODate; earliest: ISODate; latest: ISODate };
   stuck: StuckRow | null;
+  /** "1,350 cases of this are under Old or slow-moving stock ($81,233)." */
+  stuckNote: string | null;
 };
 
 export type Chart = {
@@ -82,36 +85,9 @@ export type LotRow = {
   expires: string | null;
   note: string;
   counted: boolean;
-  /** A quality-hold lot: show "Mark released" (or Undo when already released). */
+  /** A quality-hold lot: show "Passed quality check" (or Undo once it has). */
   hold: "held" | "released" | null;
 };
-
-type ExcludedKind = "transfer" | "one_off" | "sample" | "credit" | "cancelled";
-const EXCLUDED: ExcludedKind[] = ["transfer", "one_off", "sample", "credit", "cancelled"];
-
-/** Counted and excluded sales by week (Monday weeks ending yesterday), by ship date. */
-export function weeklyHistory(sales: ESale[], asOf: ISODate, weeks = 52): ItemDetail["history"] {
-  const start = addDays(asOf, -7 * weeks);
-  const out: ItemDetail["history"] = Array.from({ length: weeks }, (_, i) => ({
-    weekStart: addDays(start, i * 7),
-    counted: 0,
-    excluded: {},
-  }));
-  for (const s of sales) {
-    if (s.shipDate < start || s.shipDate >= asOf) continue;
-    const w = out[Math.floor(diffDays(start, s.shipDate) / 7)];
-    if (s.demandFlag === "counted") w.counted += s.qty;
-    else if ((EXCLUDED as string[]).includes(s.demandFlag)) {
-      const k = s.demandFlag as ExcludedKind;
-      w.excluded[k] = (w.excluded[k] ?? 0) + Math.abs(s.qty);
-    }
-  }
-  for (const w of out) {
-    w.counted = Math.round(w.counted * 10) / 10;
-    for (const k of EXCLUDED) if (w.excluded[k] !== undefined) w.excluded[k] = Math.round(w.excluded[k]! * 10) / 10;
-  }
-  return out;
-}
 
 /** "Not counted as normal sales: ..." over the whole history in the export. */
 export function notCountedText(a: ItemAnalysis, sales: ESale[]): string {
@@ -119,7 +95,7 @@ export function notCountedText(a: ItemAnalysis, sales: ESale[]): string {
   const sum = (flag: string) => sales.filter((s) => s.demandFlag === flag && s.shipDate < a.projection.days[0].date);
   const parts: string[] = [];
   const oneOff = sum("one_off");
-  if (oneOff.length) parts.push(`the one-time cruise order (${qtyText(oneOff.reduce((t, s) => t + s.qty, 0), u)})`);
+  if (oneOff.length) parts.push(`one-off orders that won’t repeat (${qtyText(oneOff.reduce((t, s) => t + s.qty, 0), u)})`);
   const transfer = sum("transfer");
   if (transfer.length) parts.push(`stock moved between your own buildings (${qtyText(transfer.reduce((t, s) => t + s.qty, 0), u)})`);
   const samples = sum("sample");
@@ -159,7 +135,7 @@ export function whyText(a: ItemAnalysis, w: World): string {
 
   if (a.primary === "stopped" || a.primary === "no_demand") {
     out.push(`Nothing has sold in the last 8 weeks, so it isn't on the order list.`);
-    if (a.stock.onHand > 0 || a.stock.pastLine > 0) out.push(`What's left is under Too much, or getting old.`);
+    if (a.stock.onHand > 0 || a.stock.pastLine > 0) out.push(`What's left is listed under Old or slow-moving stock.`);
     return out.join(" ");
   }
 
@@ -170,22 +146,24 @@ export function whyText(a: ItemAnalysis, w: World): string {
       : `You have ${qtyText(a.stock.onHand, u)} you can sell, and customers have already ordered ${qtyText(a.stock.committed, u)} of it.`,
   );
   if (a.stock.hold > 0) {
-    out.push(`Another ${qtyText(a.stock.hold, u)} ${isAre(a.stock.hold, u)} waiting on a quality check, not counted until you mark it released.`);
+    out.push(`Another ${qtyText(a.stock.hold, u)} ${isAre(a.stock.hold, u)} waiting on a quality check, not counted until you mark it as passed.`);
   }
   if (a.stock.pastLine > 0) {
-    out.push(`${qtyText(a.stock.pastLine, u)} ${hasHave(a.stock.pastLine, u)} less than 6 months left, so customers won't take it; that isn't counted either.`);
+    out.push(
+      a.countsOldStock
+        ? `Another ${qtyText(a.stock.pastLine, u)} ${hasHave(a.stock.pastLine, u)} under 6 months left. Most customers won't take it, but regular accounts take shorter dates, so the dates below count it as selling first, until it expires.`
+        : `${qtyText(a.stock.pastLine, u)} ${hasHave(a.stock.pastLine, u)} under 6 months left, so customers won't take it; that isn't counted either.`,
+    );
   }
   out.push(`You usually sell about ${weekly.toLocaleString("en-US")} ${unit} a week.`);
 
+  if (p.runOut) out.push(`At that rate you run out ${p.runOut <= asOf ? "now" : `about ${dateText(p.runOut, asOf)}`}.`);
+  else out.push(`At that rate you're covered for the next ${horizonText(p.days.length)}.`);
+
   if (a.primary === "older_stock") {
-    out.push(
-      `Customers won't take stock with less than 6 months left, but regular accounts do take shorter dates, so I won't suggest reordering while you're still holding it. It's listed under Too much, or getting old.`,
-    );
+    out.push(`Selling the old stock first covers you until a new order is due, so we won't suggest reordering yet. It's listed under Old or slow-moving stock.`);
     return out.join(" ");
   }
-
-  if (p.runOut) out.push(`At that rate you run out ${p.runOut <= asOf ? "now" : `about ${dateText(p.runOut, asOf)}`}.`);
-  else out.push(`At that rate you're covered for the next 6 months.`);
 
   const next = p.nextArrival;
   if (next) out.push(`The next shipment, ${qtyText(next.qty, u)}, should land about ${dateText(next.date, asOf)}.`);
@@ -194,7 +172,7 @@ export function whyText(a: ItemAnalysis, w: World): string {
   }
 
   out.push(`A new order ${leadText(a.leadDays)}, so the earliest it could land is ${dateText(s.earliestArrival, asOf)}.`);
-  if (a.primary === "short") out.push(shortAction(a)!);
+  if (a.primary === "short") out.push(shortAction(a, asOf)!);
   if (a.primary === "late_covered") out.push(`If the late shipment shows up you're fine; call the supplier for a date.`);
   if (a.order && s.suggestedQty) {
     const cover = weeksText(a.cycleDays + a.safetyDays);
@@ -209,7 +187,7 @@ export function whyText(a: ItemAnalysis, w: World): string {
   return out.join(" ");
 }
 
-function lotNote(bucket: string, location: string, expiry: ISODate | null, asOf: ISODate, released: boolean): string {
+function lotNote(bucket: string, location: string, expiry: ISODate | null, asOf: ISODate, released: boolean, horizon: number): string {
   switch (bucket) {
     case "hold":
       return "Waiting on a quality check, not counted";
@@ -220,13 +198,13 @@ function lotNote(bucket: string, location: string, expiry: ISODate | null, asOf:
     case "expired":
       return `Expired ${expiry ? dateText(expiry, asOf) : ""}, not counted`.replace("  ", " ");
     case "past_line":
-      return "Less than 6 months left; customers won't take it";
+      return "Under 6 months left; customers won't take it";
     case "adjustment":
-      return "Stock-count correction";
+      return "Count adjusted";
   }
   const notes: string[] = [];
-  if (released) notes.push("Released from quality hold");
-  if (expiry && sixMonthLine(expiry) <= addDays(asOf, 180)) notes.push(`Reaches 6 months left on ${dateText(sixMonthLine(expiry), asOf)}`);
+  if (released) notes.push("Passed quality check");
+  if (expiry && sixMonthLine(expiry) <= addDays(asOf, horizon)) notes.push(`Reaches 6 months left on ${dateText(sixMonthLine(expiry), asOf)}`);
   if (location === "HCS") notes.push("Costs rent at Harbor");
   return notes.join("; ");
 }
@@ -237,10 +215,7 @@ function round1(n: number): number {
 
 function chartOf(a: ItemAnalysis, w: World, alt: Projection | null): Chart {
   const { asOf } = w;
-  const forecast = (d: ISODate) => {
-    const season = seasonOn(d);
-    return (a.baselineWeekly / 7) * (season ? a.factors[season].factor : 1);
-  };
+  const forecast = makeForecast(a.baselineWeekly, a.factors);
   const stockAt = (p: Projection, i: number) => (i === 0 ? p.start : p.days[i - 1].stock);
   const points: Chart["points"] = [];
   for (let i = 0; i < a.projection.days.length; i += 7) {
@@ -255,15 +230,17 @@ function chartOf(a: ItemAnalysis, w: World, alt: Projection | null): Chart {
   const end = addDays(asOf, a.projection.days.length);
   const seasons: Chart["seasons"] = [];
   for (let y = Number(asOf.slice(0, 4)); y <= Number(end.slice(0, 4)); y++) {
-    const windows: [string, ISODate, ISODate][] = [["Holidays", `${y}-12-01`, `${y}-12-24`]];
-    if (LENT[y]) windows.push(["Lent", LENT[y][0], LENT[y][1]]);
+    const windows: [string, ISODate, ISODate][] = [
+      ["Holidays", ...holidayWindow(y)],
+      ["Lent", ...lentWindow(y)],
+    ];
     for (const [name, s, e] of windows) if (e >= asOf && s < end) seasons.push({ name, start: s, end: e });
   }
   return {
     points,
     orderArrives: a.status.arrivalIfOrdered ?? a.status.earliestArrival,
     existingOrders: a.projection.days.filter((d) => d.arrived > 0).map((d) => ({ date: d.date, qty: d.arrived })),
-    seasons: seasons.sort((x, y) => (x.start < y.start ? -1 : 1)),
+    seasons: seasons.sort((x, y) => x.start.localeCompare(y.start)),
   };
 }
 
@@ -275,20 +252,20 @@ export function itemDetail(a: ItemAnalysis, w: World, alt: Projection | null): I
   const lots = w.input.lots.filter((l) => l.itemCode === a.code);
   const released = new Set(w.input.releasedLots);
   const r = a.returns;
-  const stuck = stuckRow(a, w);
+  const stuck = a.stuck.atRiskQty > 0 ? stuckRow(a, w) : null;
+  const horizon = a.projection.days.length;
 
   return {
     asOf,
     code: a.code,
     name: a.item.displayName,
-    description: w.descriptions.get(a.code) ?? a.item.displayName,
-    category: a.item.category,
     unit: u === "LB" ? "lb" : "cases",
     supplier: supplierOf(a, w),
     status: a.primary,
     statusLabel: st.label,
     tone: st.tone,
     summary: summary(a, w),
+    action: shortAction(a, asOf),
     why: whyText(a, w),
     flags: flags(a, w),
     stats: [freeToSellStat(a), runsOutStat(a, asOf), alreadyOrderedStat(a, asOf), orderStat(a, asOf)],
@@ -304,10 +281,9 @@ export function itemDetail(a: ItemAnalysis, w: World, alt: Projection | null): I
           }
         : null,
     chart: chartOf(a, w, alt),
-    projection: a.projection.days.map((d) => ({ date: d.date, stock: round1(d.stock), arrived: round1(d.arrived), demand: round1(d.demand) })),
     lots: lots
       .filter((l) => l.qty !== 0)
-      .sort((x, y) => (x.expiryDate ?? "9999") < (y.expiryDate ?? "9999") ? -1 : 1)
+      .sort(byExpiry)
       .map((l) => {
         const bucket = effectiveBucket(l, released, asOf);
         const isReleased = l.bucket === "hold" && released.has(l.lotNo);
@@ -316,7 +292,7 @@ export function itemDetail(a: ItemAnalysis, w: World, alt: Projection | null): I
           location: LOCATION_NAMES[l.location] ?? l.location,
           qty: qtyText(l.qty, u),
           expires: l.expiryDate ? dateText(l.expiryDate, asOf) : null,
-          note: lotNote(bucket, l.location, l.expiryDate, asOf, isReleased),
+          note: lotNote(bucket, l.location, l.expiryDate, asOf, isReleased, horizon),
           counted: bucket === "sellable" || bucket === "adjustment",
           hold: l.bucket === "hold" ? (isReleased ? "released" : "held") : null,
         };
@@ -331,6 +307,7 @@ export function itemDetail(a: ItemAnalysis, w: World, alt: Projection | null): I
       else text = `${said} Expect it around ${dateText(p.countedOn!, asOf)}.`;
       return {
         poNo: p.poNo,
+        lineNo: p.lineNo,
         qty: qtyText(p.openQty, u),
         placed: `placed ${dateText(p.orderDate, asOf)}`,
         text: text.trim(),
@@ -338,10 +315,7 @@ export function itemDetail(a: ItemAnalysis, w: World, alt: Projection | null): I
         counted: p.countedOn !== null,
       };
     }),
-    manualOrders: w.manualOrders
-      .filter((m) => m.itemCode === a.code)
-      .map((m) => ({ id: m.id, text: `You ordered ${m.qty ? qtyText(m.qty, u) : "it"}, arriving about ${dateText(m.eta, asOf)}${m.note ? `: ${m.note}` : ""}` })),
-    history: weeklyHistory(sales, asOf),
+    manualOrders: w.manualOrders.filter((m) => m.itemCode === a.code).map((m) => ({ id: m.id, text: handledText(m, u, asOf) })),
     notCounted: notCountedText(a, sales),
     notes: w.notes.filter((n) => n.itemCode === a.code).map((n) => ({ id: n.id, text: n.text, createdAt: n.createdAt.toISOString() })),
     expectedOrders: w.expectedOrders
@@ -356,6 +330,7 @@ export function itemDetail(a: ItemAnalysis, w: World, alt: Projection | null): I
     snoozedUntil: a.snoozedUntil,
     snoozeText: snoozeText(a, w),
     snoozeOptions: snoozeOptions(asOf),
-    stuck: a.stuck.atRiskQty > 0 ? stuck : null,
+    stuck,
+    stuckNote: stuck ? `${stuck.qty.value} of this ${isAreText(stuck.qty.value)} under Old or slow-moving stock (${stuck.atRisk.label}).` : null,
   };
 }

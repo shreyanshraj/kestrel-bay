@@ -5,7 +5,7 @@ import { forecastOver, type Forecast } from "./demand";
 import { stockBefore, type Projection } from "./projection";
 import type { Uom } from "./types";
 
-/** "Selling older stock" applies while past-line stock is at least this many weeks of demand (our call). */
+/** "Sell old stock first" applies while stock with under 6 months left is at least this many weeks of demand (our call). */
 export const OLDER_STOCK_MIN_WEEKS = 2;
 /** "Order soon" window. */
 export const SOON_DAYS = 14;
@@ -16,6 +16,11 @@ export type StatusInput = {
   asOf: ISODate;
   uom: Uom;
   baselineWeekly: number;
+  /**
+   * Stock with under 6 months left. At OLDER_STOCK_MIN_WEEKS of demand or more, the item is judged
+   * with that stock sold first (the projection passed in must already count it), and shows
+   * "Sell old stock first" unless it still runs out or needs an order.
+   */
   pastLineQty: number;
   forecast: Forecast;
   leadDays: number;
@@ -65,23 +70,31 @@ export function roundOrder(qty: number, uom: Uom): number {
 }
 
 /**
- * Forecast from when the order would arrive through one order cycle plus safety stock, minus
- * what will still be on hand then, plus promised orders that couldn't be filled before it
- * arrives (those customers are waiting for it).
+ * Forecast from when the order would arrive through one order cycle plus safety stock, plus any
+ * expected big orders due in that time, minus what will still be on hand then, plus promised
+ * orders that couldn't be filled before it arrives (those customers are waiting for it).
  *
- * Only shortfalls before the arrival count. A promised order due after the arrival is already
- * inside the forecast for those weeks (a week's demand is the larger of forecast and promised),
- * so adding it again would count it twice.
+ * Only shortfalls before the arrival count. A customer order due after the arrival is already
+ * inside the forecast for those weeks (a week's demand is the larger of forecast and customer
+ * orders), so adding it again would count it twice. Expected big orders come on top of the
+ * forecast, so those are added.
  */
 export function suggestedQty(
   s: Pick<StatusInput, "asOf" | "uom" | "forecast" | "leadDays" | "cycleDays" | "safetyDays" | "projection">,
   orderBy: ISODate,
 ): { qty: number; arrival: ISODate } {
   const arrival = addDays(maxDate(s.asOf, orderBy), s.leadDays);
-  const need = forecastOver(s.forecast, arrival, s.cycleDays + s.safetyDays);
+  const coverEnd = addDays(arrival, s.cycleDays + s.safetyDays);
+  const expected = s.projection.days.filter((d) => d.date >= arrival && d.date < coverEnd).reduce((sum, d) => sum + d.expected, 0);
+  const need = forecastOver(s.forecast, arrival, s.cycleDays + s.safetyDays) + expected;
   const onHandThen = Math.max(0, stockBefore(s.projection, s.asOf, arrival));
   const waiting = s.projection.days.filter((d) => d.date < arrival).reduce((sum, d) => sum + d.shortfall, 0);
   return { qty: roundOrder(need - onHandThen + waiting, s.uom), arrival };
+}
+
+/** Enough stock with under 6 months left to sell it before reordering. */
+export function holdsOldStock(pastLineQty: number, baselineWeekly: number): boolean {
+  return baselineWeekly > 0 && pastLineQty > 0 && pastLineQty >= OLDER_STOCK_MIN_WEEKS * baselineWeekly;
 }
 
 export function judgeStatus(s: StatusInput): StatusResult {
@@ -98,9 +111,6 @@ export function judgeStatus(s: StatusInput): StatusResult {
     callSupplier: false,
   };
   if (s.baselineWeekly <= 0) return none;
-  if (s.pastLineQty > 0 && s.pastLineQty >= OLDER_STOCK_MIN_WEEKS * s.baselineWeekly) {
-    return { ...none, kind: "older_stock" };
-  }
 
   const isShort = (p: Projection) => p.runOut !== null && p.runOut < earliestArrival;
   const shortNow = isShort(s.projection);
@@ -122,6 +132,12 @@ export function judgeStatus(s: StatusInput): StatusResult {
         arrival = sug.arrival;
       }
     }
+  }
+
+  // Holding old stock, and with it sold first nothing runs short and no order is due yet:
+  // "Sell old stock first", with no suggestion. Otherwise the usual status applies.
+  if (holdsOldStock(s.pastLineQty, s.baselineWeekly) && !shortNow && order === "ok") {
+    return { ...none, kind: "older_stock", orderByDate: orderBy };
   }
 
   return {

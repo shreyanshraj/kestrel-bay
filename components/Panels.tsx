@@ -65,7 +65,7 @@ export function PromiseCheck({ d }: { d: Dashboard }) {
       title="For sales: can I promise this order?"
       hint="Check whether you can deliver a quantity by a date, before you tell the customer."
       icon={
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0E5A5F" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--color-teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M21 11.1V12a9 9 0 1 1-5.3-8.2" />
           <path d="M21 4 12 13l-3-3" />
         </svg>

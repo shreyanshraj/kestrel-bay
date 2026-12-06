@@ -2,7 +2,7 @@
 // output, so tests can feed the cleaned CSVs straight in). No database access anywhere in
 // lib/engine. Every quantity is in the item's own unit (cases, or pounds for LB items).
 
-import type { Bucket, DemandFlag, ItemStatus, PoStatus, Uom } from "../clean/clean";
+import type { Bucket, DemandFlag, FollowupStatus, ItemStatus, PoStatus, Uom } from "../enums";
 import type { ISODate } from "../dates";
 import type { Settings } from "../settings";
 
@@ -54,8 +54,12 @@ export type EPo = {
 export type EManualOrder = {
   id: number;
   itemCode: string;
+  /** Null when Dana didn't say how much: the item shows as handled, but nothing is counted as coming. */
   qty: number | null;
   eta: ISODate;
+  /** The app's "today" when she recorded it; a BlueTide order placed on or after it is the real one. */
+  placedOn: ISODate;
+  /** Set when the loader retires it: the real order is in BlueTide, or the stock count already includes it. */
   clearedAt: unknown | null;
 };
 
@@ -70,7 +74,7 @@ export type EExpectedOrder = {
 
 export type EFollowup = {
   poNo: string;
-  status: "still_coming" | "cancelled" | "arrived" | null;
+  status: FollowupStatus | null;
   etaOverride: ISODate | null;
 };
 

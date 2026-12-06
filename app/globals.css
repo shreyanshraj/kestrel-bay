@@ -24,6 +24,37 @@
   --color-purple: #4a3f8c;
   --color-purple-soft: #ece9f7;
   --color-blue: #2d3e73;
+
+  /* Status tones: soft background, text (above), dot and border. */
+  --color-red-dot: #c4320a;
+  --color-red-border: #f1c4bc;
+  --color-red-dark: #6e1409;
+  --color-amber-dot: #c77700;
+  --color-amber-border: #ebd3a6;
+  --color-amber-tint: #fffbf2;
+  --color-green-dot: #2e7d6b;
+  --color-green-border: #bfdad2;
+  --color-blue-soft: #e8ecf5;
+  --color-blue-dot: #4058a8;
+  --color-blue-border: #c9d1e6;
+  --color-blue-tint: #f5f7fc;
+  --color-purple-dot: #4a3f8c;
+  --color-purple-border: #dcd7ee;
+  --color-purple-tint: #f7f5fc;
+  --color-purple-disabled: #a8a3bf;
+  --color-grey-soft: #eef0ec;
+  --color-grey-dot: #8a938f;
+
+  /* Everything else the screen uses. */
+  --color-teal-border: #d5e3e1;
+  --color-teal-light: #9fd3cf;
+  --color-teal-disabled: #9aaaa7;
+  --color-link-underline: #a9c6c4;
+  --color-panel-soft: #fafbf9;
+  --color-uncounted: #7a8480;
+  --color-slate: #36505a;
+  --color-band-holidays: #fbf3e4;
+  --color-band-lent: #eef1f8;
 }
 
 body {
@@ -42,7 +73,7 @@ a {
 /* Brief highlight when a link jumps to a row in the other tab. */
 @keyframes flash {
   from {
-    background: #ece9f7;
+    background: var(--color-purple-soft);
   }
   to {
     background: transparent;

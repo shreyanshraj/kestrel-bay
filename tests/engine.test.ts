@@ -12,6 +12,8 @@ import { project } from "@/lib/engine/projection";
 import { promiseCheck } from "@/lib/engine/promise";
 import { returnsFor } from "@/lib/engine/returns";
 import { judgeStatus, roundOrder } from "@/lib/engine/status";
+import { manualOrderRetired } from "@/lib/engine/orders";
+import { easter, lentWindow } from "@/lib/engine/seasons";
 import type { EItem, ELot, EngineInput, EPo, ESale } from "@/lib/engine/types";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { diffWords } from "@/lib/views/extras";
@@ -192,7 +194,7 @@ describe("projection", () => {
   });
 
   it("adds an order Dana placed by phone on her date, unless she cleared it", () => {
-    const m = { id: 1, itemCode: CODE, qty: 80, eta: "2026-12-01", clearedAt: null };
+    const m = { id: 1, itemCode: CODE, qty: 80, eta: "2026-12-01", clearedAt: null, placedOn: ASOF };
     expect(day(run({ manualOrders: [m] }), "2026-12-01").arrived).toBe(80);
     expect(day(run({ manualOrders: [{ ...m, clearedAt: new Date() }] }), "2026-12-01").arrived).toBe(0);
   });
@@ -236,7 +238,7 @@ describe("projection", () => {
   });
 
   it("is a pure function of its input", () => {
-    const pool = [{ ref: "A", qty: 50, expiryDate: null, lineDate: null }];
+    const pool = [{ ref: "A", src: 0, qty: 50, expiryDate: null, lineDate: null }];
     project({ asOf: ASOF, pool, arrivals: [], booked: [], forecast: () => 10 });
     expect(pool[0].qty).toBe(50);
   });
@@ -329,10 +331,16 @@ describe("status", () => {
     expect(s).toMatchObject({ order: "ok", suggestedQty: null });
   });
 
-  it("selling older stock only at ≥ 2 weeks of demand, with no suggestion and never short", () => {
+  it("sell old stock first: only at ≥ 2 weeks of demand, and only when that stock really lasts", () => {
     const little = run({ lots: [lot(50), lot(130, { bucket: "past_line" })] }); // 130 < 140
     expect(little.primary).toBe("short");
-    const lots = run({ lots: [lot(50), lot(140, { bucket: "past_line" })] });
+    // 2 weeks of old stock, but it doesn't last until a new order is due: order it, don't show purple.
+    const notEnough = run({ lots: [lot(50), lot(140, { bucket: "past_line" })] });
+    expect(notEnough.countsOldStock).toBe(true);
+    expect(notEnough.primary).not.toBe("older_stock");
+    expect(notEnough.order).not.toBeNull();
+    // Plenty of old stock: sell it first, nothing to order yet.
+    const lots = run({ lots: [lot(50), lot(2000, { bucket: "past_line" })] });
     expect(lots.primary).toBe("older_stock");
     expect(lots.status).toMatchObject({ short: false, order: null, suggestedQty: null });
     expect(lots.order).toBeNull();
@@ -348,14 +356,14 @@ describe("status", () => {
     expect(run({ items: [item({ status: "discontinued" })], lots: [lot(10)] }).primary).toBe("stopped");
   });
 
-  it("handled once Dana has told the app she ordered it; snoozes are reported", () => {
-    const a = run({
-      lots: [lot(50)],
-      manualOrders: [{ id: 1, itemCode: CODE, qty: null, eta: "2026-11-30", clearedAt: null }],
-      snoozes: [{ itemCode: CODE, until: "2026-11-23" }],
-    });
-    expect(a.primary).toBe("handled");
+  it("handled once Dana has told the app she ordered it, but never hides Short; snoozes are reported", () => {
+    const m = { id: 1, itemCode: CODE, qty: null, eta: "2026-11-30", clearedAt: null, placedOn: ASOF };
+    const a = run({ lots: [lot(50)], manualOrders: [m], snoozes: [{ itemCode: CODE, until: "2026-11-23" }] });
+    // No amount, so nothing is counted as coming: it still runs out first, and says so.
+    expect(a.primary).toBe("short");
     expect(a.status.short).toBe(true);
+    // With enough coming in time, it's handled.
+    expect(run({ lots: [lot(500)], manualOrders: [{ ...m, qty: 2000 }] }).primary).toBe("handled");
     expect(a.snoozedUntil).toBe("2026-11-23");
     expect(run({ snoozes: [{ itemCode: CODE, until: ASOF }] }).snoozedUntil).toBeNull();
   });
@@ -544,5 +552,25 @@ describe("accuracy backtest", () => {
     expect([isClose(0.1), isClose(-0.1), isClose(0.11), isClose(-0.2)]).toEqual([true, true, false, false]);
     expect(diffWords(0.04)).toBe("forecast was 4% high");
     expect(diffWords(-0.09)).toBe("forecast was 9% low");
+  });
+});
+
+describe("phone orders retire, and Lent moves with Easter", () => {
+  it("a phone order stops counting once it has arrived or a matching order is in BlueTide", () => {
+    const m = { itemCode: CODE, eta: "2026-12-01", placedOn: "2026-11-16" };
+    expect(manualOrderRetired(m, [], "2026-11-16")).toBeNull();
+    expect(manualOrderRetired(m, [], "2026-12-01")).toBe("in_stock");
+    expect(manualOrderRetired(m, [{ itemCode: CODE, orderDate: "2026-11-17", status: "open" }], "2026-11-20")).toBe("in_bluetide");
+    // An older order, another item, or a cancelled one doesn't count.
+    expect(manualOrderRetired(m, [{ itemCode: CODE, orderDate: "2026-11-01", status: "open" }], "2026-11-20")).toBeNull();
+    expect(manualOrderRetired(m, [{ itemCode: "OTHER", orderDate: "2026-11-17", status: "open" }], "2026-11-20")).toBeNull();
+    expect(manualOrderRetired(m, [{ itemCode: CODE, orderDate: "2026-11-17", status: "cancelled" }], "2026-11-20")).toBeNull();
+  });
+
+  it("works out Easter and Lent for any year", () => {
+    expect(easter(2026)).toBe("2026-04-05");
+    expect(easter(2027)).toBe("2027-03-28");
+    expect(easter(2035)).toBe("2035-03-25");
+    expect(lentWindow(2027)).toEqual(["2027-02-10", "2027-03-27"]); // Ash Wednesday to Holy Saturday
   });
 });

@@ -2,12 +2,12 @@
 // stuck stock and returns. Pure: plain objects in, plain objects out.
 
 import type { ISODate } from "../dates";
-import { IMPORT_VENDORS } from "../settings";
+import { cycleDaysFor, leadDaysFor, safetyDaysFor } from "../settings";
 import { baselineWeekly, makeForecast, seasonalFactors, type Forecast, type ItemFactors } from "./demand";
 import { arrivalsFrom, bookedFrom, poView, type Arrival, type Booked, type PoView } from "./orders";
-import { project, type Projection } from "./projection";
+import { horizonFor, project, type Projection } from "./projection";
 import { returnsFor, type ReturnsResult } from "./returns";
-import { judgeStatus, type StatusResult } from "./status";
+import { holdsOldStock, judgeStatus, SOON_DAYS, type StatusResult } from "./status";
 import { sellablePool, stockSummary, type PoolLot, type StockSummary } from "./stock";
 import { stuckStock, type StuckResult } from "./stuck";
 import type { EExpectedOrder, EItem, ELot, EManualOrder, EngineInput, EPo, ESale } from "./types";
@@ -18,6 +18,8 @@ export type ItemContext = {
   leadDays: number;
   cycleDays: number;
   safetyDays: number;
+  /** Days to look ahead: six months, or longer when the delivery time and order cycle need it. */
+  horizon: number;
   lots: ELot[];
   sales: ESale[];
   released: ReadonlySet<string>;
@@ -32,6 +34,8 @@ export type ItemContext = {
   expectedOrders: EExpectedOrder[];
   snoozedUntil: ISODate | null;
   pool: PoolLot[];
+  /** The same pool, plus stock with under 6 months left sold first (for items holding old stock). */
+  oldStockPool: PoolLot[];
   arrivals: Arrival[];
   booked: Booked[];
   highReturnsPct: number;
@@ -50,8 +54,11 @@ function groupBy<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
   return m;
 }
 
-/** Everything each frozen item needs, worked out once. Fresh items are left out entirely. */
-export function buildContexts(input: EngineInput): Map<string, ItemContext> {
+/**
+ * Everything each frozen item needs, worked out once. Fresh items are left out entirely.
+ * `only`: build just that item's context (seasonal factors still look at its whole category).
+ */
+export function buildContexts(input: EngineInput, { only }: { only?: string } = {}): Map<string, ItemContext> {
   const { asOf, settings } = input;
   const items = input.items.filter((i) => !i.isFresh);
   const lotsBy = groupBy(input.lots, (l) => l.itemCode);
@@ -63,14 +70,13 @@ export function buildContexts(input: EngineInput): Map<string, ItemContext> {
   const snoozes = new Map(input.snoozes.map((s) => [s.itemCode, s.until]));
   const released = new Set(input.releasedLots);
   const factors = seasonalFactors(items.filter((i) => i.status !== "dead"), salesBy, asOf);
-  const imports: readonly string[] = IMPORT_VENDORS;
 
   const out = new Map<string, ItemContext>();
   for (const item of items) {
-    const leadDays = settings.lead_times[item.vendorCode];
-    if (leadDays === undefined) throw new Error(`No lead time for supplier ${item.vendorCode} (item ${item.code})`);
-    const cycleDays = settings.order_cycle_days[item.vendorCode] ?? 0;
-    const safetyDays = imports.includes(item.vendorCode) ? settings.safety_days.import : settings.safety_days.domestic;
+    if (only !== undefined && item.code !== only) continue;
+    const leadDays = leadDaysFor(settings, item.vendorCode);
+    const cycleDays = cycleDaysFor(settings, item.vendorCode);
+    const safetyDays = safetyDaysFor(settings, item.vendorCode);
 
     const lots = lotsBy.get(item.code) ?? [];
     const sales = salesBy.get(item.code) ?? [];
@@ -81,7 +87,7 @@ export function buildContexts(input: EngineInput): Map<string, ItemContext> {
     const itemFactors = factors.get(item.code) ?? noFactors(asOf);
     const forecast = makeForecast(weekly, itemFactors);
     const pos = poLines
-      .map((p) => poView(p, followups.get(p.poNo) ?? null, settings.lead_times[p.vendorCode] ?? leadDays, asOf))
+      .map((p) => poView(p, followups.get(p.poNo) ?? null, p.vendorCode === item.vendorCode ? leadDays : leadDaysFor(settings, p.vendorCode), asOf))
       .filter((p): p is PoView => p !== null);
     const until = snoozes.get(item.code) ?? null;
 
@@ -91,6 +97,7 @@ export function buildContexts(input: EngineInput): Map<string, ItemContext> {
       leadDays,
       cycleDays,
       safetyDays,
+      horizon: horizonFor(leadDays, cycleDays, safetyDays, SOON_DAYS),
       lots,
       sales,
       released,
@@ -104,6 +111,7 @@ export function buildContexts(input: EngineInput): Map<string, ItemContext> {
       expectedOrders,
       snoozedUntil: until !== null && until > asOf ? until : null,
       pool: sellablePool(lots, released, asOf),
+      oldStockPool: sellablePool(lots, released, asOf, { oldStockFirst: true }),
       arrivals: arrivalsFrom(pos, manualOrders, asOf),
       booked: bookedFrom(sales, expectedOrders, asOf),
       highReturnsPct: settings.high_returns_pct,
@@ -119,14 +127,24 @@ function noFactors(asOf: ISODate): ItemFactors {
   return { holidays: none, lent: none };
 }
 
-/** The item's projection. `bestCase` also lands every unresolved late PO line today. */
-export function projectItem(ctx: ItemContext, opts: { horizon?: number; bestCase?: boolean } = {}): Projection {
+/**
+ * The item's projection. `bestCase` also lands every unresolved late PO line today.
+ * `oldStockFirst` counts stock with under 6 months left as selling first, until it expires.
+ */
+export function projectItem(ctx: ItemContext, opts: { horizon?: number; bestCase?: boolean; oldStockFirst?: boolean } = {}): Projection {
   let arrivals = ctx.arrivals;
   if (opts.bestCase) {
     const late = ctx.pos.filter((p) => p.unresolvedLate);
     arrivals = [...arrivals, ...late.map((p): Arrival => ({ date: ctx.asOf, qty: p.openQty, source: "po", ref: p.poNo }))];
   }
-  return project({ asOf: ctx.asOf, pool: ctx.pool, arrivals, booked: ctx.booked, forecast: ctx.forecast, horizon: opts.horizon });
+  return project({
+    asOf: ctx.asOf,
+    pool: opts.oldStockFirst ? ctx.oldStockPool : ctx.pool,
+    arrivals,
+    booked: ctx.booked,
+    forecast: ctx.forecast,
+    horizon: opts.horizon ?? ctx.horizon,
+  });
 }
 
 /**
@@ -155,6 +173,8 @@ export type ItemAnalysis = {
   stock: StockSummary;
   baselineWeekly: number;
   factors: ItemFactors;
+  /** Holds at least 2 weeks of stock with under 6 months left; the projection sells that first. */
+  countsOldStock: boolean;
   projection: Projection;
   status: StatusResult;
   primary: PrimaryStatus;
@@ -171,19 +191,21 @@ export type ItemAnalysis = {
 };
 
 export function analyzeItem(ctx: ItemContext): ItemAnalysis {
-  const projection = projectItem(ctx);
+  const weekly = ctx.item.status === "active" ? ctx.baselineWeekly : 0;
+  const countsOldStock = holdsOldStock(ctx.stock.pastLine, weekly);
+  const projection = projectItem(ctx, { oldStockFirst: countsOldStock });
   const hasUnresolvedLate = ctx.pos.some((p) => p.unresolvedLate);
   const status = judgeStatus({
     asOf: ctx.asOf,
     uom: ctx.item.sellUom,
-    baselineWeekly: ctx.item.status === "active" ? ctx.baselineWeekly : 0,
+    baselineWeekly: weekly,
     pastLineQty: ctx.stock.pastLine,
     forecast: ctx.forecast,
     leadDays: ctx.leadDays,
     cycleDays: ctx.cycleDays,
     safetyDays: ctx.safetyDays,
     projection,
-    bestCase: hasUnresolvedLate ? projectItem(ctx, { bestCase: true }) : null,
+    bestCase: hasUnresolvedLate ? projectItem(ctx, { bestCase: true, oldStockFirst: countsOldStock }) : null,
     hasUnresolvedLate,
   });
 
@@ -194,7 +216,9 @@ export function analyzeItem(ctx: ItemContext): ItemAnalysis {
   else if (status.short) primary = "short";
   else if (status.lateCovered) primary = "late_covered";
   else primary = status.order ?? "ok";
-  if (ctx.manualOrders.length && primary !== "stopped" && primary !== "no_demand") primary = "handled";
+  // "I've handled this" settles an order that's due, but never hides a stock-out: an order
+  // Dana placed that lands in time is already in the projection, so the item isn't Short.
+  if (ctx.manualOrders.length && primary !== "stopped" && primary !== "no_demand" && primary !== "short") primary = "handled";
 
   // The row shows an order line only for Order today / soon, and for Short items that also need
   // one. Covered-by-a-late-shipment rows show "Call supplier" instead; handled rows nothing.
@@ -210,6 +234,7 @@ export function analyzeItem(ctx: ItemContext): ItemAnalysis {
     stock: ctx.stock,
     baselineWeekly: ctx.baselineWeekly,
     factors: ctx.factors,
+    countsOldStock,
     projection,
     status,
     primary,

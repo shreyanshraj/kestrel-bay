@@ -1,20 +1,22 @@
-import { asOf, db, HttpError, readBody, refreshScreen, route } from "@/lib/api";
+import { db, HttpError, readBody, refreshScreen, route } from "@/lib/api";
 import * as t from "@/lib/db/schema";
 import { settingValue } from "@/lib/db/write";
+import { isImport, settingsUpdateSchema } from "@/lib/settings";
 import { SUPPLIER_NAMES } from "@/lib/views/format";
-import { loadWorld } from "@/lib/world";
-import { settingsUpdateSchema } from "@/lib/settings";
+import { loadSettings } from "@/lib/world";
 
-/** Settings, plus each supplier's name and what BlueTide says its lead time is (for comparison). */
+/** Settings, plus each supplier's name, where it is, whether it's overseas, and BlueTide's own lead time (for comparison). */
 export const GET = route(async () => {
-  const w = await loadWorld(db(), asOf());
-  const s = w.input.settings;
+  const database = db();
+  const [settings, vendors] = await Promise.all([loadSettings(database), database.select().from(t.vendors)]);
   return {
-    settings: s,
-    suppliers: Object.keys(s.lead_times).map((code) => ({
+    settings,
+    suppliers: Object.keys(settings.lead_times).map((code) => ({
       code,
       name: SUPPLIER_NAMES[code] ?? code,
-      bluetideLeadTime: w.vendors.find((v) => v.code === code)?.bluetideLeadTime ?? null,
+      place: SUPPLIER_NAMES[code]?.match(/\((.*)\)$/)?.[1] ?? vendors.find((v) => v.code === code)?.country ?? null,
+      overseas: isImport(code),
+      bluetideLeadTime: vendors.find((v) => v.code === code)?.bluetideLeadTime ?? null,
     })),
   };
 });
@@ -23,7 +25,7 @@ export const GET = route(async () => {
 export const PUT = route(async (req) => {
   const update = await readBody(req, settingsUpdateSchema);
   const database = db();
-  const current = (await loadWorld(database, asOf())).input.settings;
+  const current = await loadSettings(database);
   for (const key of ["lead_times", "order_cycle_days"] as const) {
     const unknown = Object.keys(update[key] ?? {}).filter((code) => !(code in current.lead_times));
     if (unknown.length) throw new HttpError(400, `${key}: unknown supplier ${unknown.join(", ")}`);

@@ -3,8 +3,11 @@
 // No file or database access, so every rule can be tested against the real files or fixtures.
 
 import { sixMonthLine, type ISODate } from "../dates";
+import type { Bucket, DemandFlag, ItemStatus, PoStatus, Uom } from "../enums";
 import { parsePackSize } from "./packSize";
 import { normalizeCategory, normalizeCode, parseDate, parseOptionalDate, toNumber } from "./parse";
+
+export type { Bucket, DemandFlag, ItemStatus, PoStatus, Uom };
 
 export type Row = Record<string, string>;
 
@@ -17,8 +20,6 @@ export type RawFiles = {
   customers: Row[];
 };
 
-export type ItemStatus = "active" | "discontinued" | "dead";
-export type Uom = "CS" | "LB";
 
 export type CleanItem = {
   code: string;
@@ -44,8 +45,6 @@ export type CleanVendor = {
   isStorage: boolean;
 };
 
-export type Bucket = "hold" | "damaged" | "dead" | "expired" | "past_line" | "adjustment" | "sellable";
-
 export type CleanLot = {
   snapshotDate: ISODate;
   itemCode: string;
@@ -63,16 +62,6 @@ export type CleanLot = {
   bucket: Bucket;
 };
 
-export type DemandFlag =
-  | "open"
-  | "cancelled"
-  | "credit"
-  | "sample"
-  | "transfer"
-  | "one_off"
-  | "fresh"
-  | "counted";
-
 export type SalesStatus = "INVOICED" | "CANCELLED" | "OPEN";
 
 export type CleanSalesLine = {
@@ -89,8 +78,6 @@ export type CleanSalesLine = {
   status: SalesStatus;
   demandFlag: DemandFlag;
 };
-
-export type PoStatus = "open" | "received" | "closed" | "cancelled";
 
 export type CleanPoLine = {
   poNo: string;

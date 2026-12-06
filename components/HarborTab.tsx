@@ -38,11 +38,11 @@ export function HarborTab({ view, onSeeStuck }: { view: HarborView; onSeeStuck: 
               type="button"
               aria-pressed={r.planned}
               onClick={() =>
-                act(() => api("PUT", `/api/harbor-moves/${enc(r.code)}`, { planned: !r.planned }), r.planned ? "Move un-planned." : `Planned: bring ${r.qty} of ${r.name} back.`)
+                act(() => api("PUT", `/api/harbor-moves/${enc(r.code)}`, { planned: !r.planned }), r.planned ? "Taken off the move list." : `Added to the move list: bring ${r.qty} of ${r.name} back.`)
               }
               className={`min-h-11 cursor-pointer rounded-lg border border-teal px-4 text-[14px] font-semibold ${r.planned ? "bg-teal text-white" : "bg-white text-teal hover:bg-teal-soft"}`}
             >
-              {r.planned ? "Planned (undo)" : "Plan this move"}
+              {r.planned ? "✓ On move list (remove)" : "Add to move list"}
             </button>
           </div>
         </div>
@@ -50,7 +50,7 @@ export function HarborTab({ view, onSeeStuck }: { view: HarborView; onSeeStuck: 
       {view.rows.length === 0 && <div className="px-4 py-8 text-center text-muted">Nothing at Harbor needs to come back right now.</div>}
       <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-line bg-panel px-4 py-3.5 text-[14px]">
         <div className="flex-[1_1_300px]">
-          <b>Planned:</b> {view.planned}
+          <b>Move list:</b> {view.planned}
         </div>
         {view.dontMove.length > 0 && (
           <div className="flex-[1_1_300px] text-ink-2">

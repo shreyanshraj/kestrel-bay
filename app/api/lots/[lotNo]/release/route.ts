@@ -1,12 +1,12 @@
 import { and, eq } from "drizzle-orm";
-import { db, HttpError, refreshScreen, route } from "@/lib/api";
+import { db, HttpError, lotParam, param, refreshScreen, route } from "@/lib/api";
 import * as t from "@/lib/db/schema";
 
 type Ctx = { params: Promise<{ lotNo: string }> };
 
 /** Mark a quality-hold lot released: from now on it counts as sellable stock. */
 export const PUT = route(async (_req, { params }: Ctx) => {
-  const lotNo = decodeURIComponent((await params).lotNo).trim();
+  const lotNo = param(lotParam, "lot", (await params).lotNo);
   const database = db();
   const held = await database
     .select({ itemCode: t.lots.itemCode })
@@ -21,7 +21,7 @@ export const PUT = route(async (_req, { params }: Ctx) => {
 
 /** Undo a release. */
 export const DELETE = route(async (_req, { params }: Ctx) => {
-  const lotNo = decodeURIComponent((await params).lotNo).trim();
+  const lotNo = param(lotParam, "lot", (await params).lotNo);
   const deleted = await db().delete(t.lotReleases).where(eq(t.lotReleases.lotNo, lotNo)).returning();
   if (!deleted.length) throw new HttpError(404, `Lot ${lotNo} isn't marked released`);
   refreshScreen();

@@ -17,7 +17,7 @@ export async function getDashboard(db: AnyDb = getDb(), asOf: ISODate = getAsOf(
 /** Null for an unknown item, or one the app leaves out (fresh fish). */
 export async function getItemDetail(code: string, db: AnyDb = getDb(), asOf: ISODate = getAsOf()): Promise<ItemDetail | null> {
   const w = await loadWorld(db, asOf);
-  const ctx = buildContexts(w.input).get(code);
+  const ctx = buildContexts(w.input, { only: code }).get(code);
   if (!ctx) return null;
   const a = analyzeItem(ctx);
 
@@ -25,8 +25,8 @@ export async function getItemDetail(code: string, db: AnyDb = getDb(), asOf: ISO
   const held = w.input.lots.filter((l) => l.itemCode === code && l.bucket === "hold" && !w.input.releasedLots.includes(l.lotNo));
   let alt = null;
   if (held.length) {
-    const altCtx = buildContexts({ ...w.input, releasedLots: [...w.input.releasedLots, ...held.map((l) => l.lotNo)] }).get(code)!;
-    alt = projectItem(altCtx);
+    const released = { ...w.input, releasedLots: [...w.input.releasedLots, ...held.map((l) => l.lotNo)] };
+    alt = projectItem(buildContexts(released, { only: code }).get(code)!, { oldStockFirst: a.countsOldStock });
   }
   return itemDetail(a, w, alt);
 }

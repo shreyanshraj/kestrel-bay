@@ -42,6 +42,27 @@ export function dateText(d: ISODate, asOf: ISODate): string {
   return fmtShort(d, Number(asOf.slice(0, 4)));
 }
 
+/** How far ahead the projection looks, in words: "6 months" (180 days), "9 months"... */
+export function horizonText(days: number): string {
+  const months = Math.round(days / 30.4);
+  return months === 1 ? "month" : `${months} months`;
+}
+
+/** "today", "yesterday", "5 days ago", "1 week ago", "about 6 weeks ago". */
+export function agoText(d: ISODate, asOf: ISODate): string {
+  const n = diffDays(d, asOf);
+  if (n <= 0) return "today";
+  if (n === 1) return "yesterday";
+  if (n < 7) return `${n} days ago`;
+  const w = Math.round(n / 7);
+  return w === 1 ? "1 week ago" : `about ${w} weeks ago`;
+}
+
+/** "is"/"are" for a quantity already written out ("1 case", "300 lb", "1,350 cases"). */
+export function isAreText(qty: string): string {
+  return /^1 case$/.test(qty) || qty.endsWith(" lb") ? "is" : "are";
+}
+
 /** "today", "tomorrow", "in 3 days", "in about 4 weeks". */
 export function fromNow(d: ISODate, asOf: ISODate): string {
   const n = diffDays(asOf, d);

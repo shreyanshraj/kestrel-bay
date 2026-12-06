@@ -3,8 +3,9 @@
 import { addDays, type ISODate } from "../dates";
 import type { ItemAnalysis, PrimaryStatus } from "../engine/analyze";
 import type { StuckReason } from "../engine/stuck";
+import { COMPANY } from "../company";
 import type { World } from "../world";
-import { dateText, fromNow, hasHave, leadText, LOCATION_NAMES, money, qtyText, SUPPLIER_NAMES, type Tone } from "./format";
+import { dateText, fromNow, hasHave, horizonText, leadText, LOCATION_NAMES, money, qtyText, SUPPLIER_NAMES, type Tone } from "./format";
 
 export const STATUS_LABELS: Record<PrimaryStatus, { label: string; tone: Tone }> = {
   short: { label: "Runs out before a new order could arrive", tone: "red" },
@@ -12,7 +13,7 @@ export const STATUS_LABELS: Record<PrimaryStatus, { label: string; tone: Tone }>
   now: { label: "Order today", tone: "red" },
   soon: { label: "Order soon", tone: "amber" },
   handled: { label: "Handled", tone: "blue" },
-  older_stock: { label: "Selling older stock", tone: "purple" },
+  older_stock: { label: "Sell old stock first", tone: "purple" },
   ok: { label: "Covered", tone: "green" },
   no_demand: { label: "Not selling", tone: "grey" },
   stopped: { label: "No longer sold", tone: "grey" },
@@ -29,7 +30,7 @@ export function supplierOf(a: ItemAnalysis, w: World): Supplier {
   return { code, name, lead: leadText(a.leadDays) };
 }
 
-const approx = (d: ISODate, asOf: ISODate) => `~${dateText(d, asOf)}`;
+const approx = (d: ISODate, asOf: ISODate) => `about ${dateText(d, asOf)}`;
 
 // ---------- The four numbers on every row ----------
 
@@ -37,7 +38,7 @@ export function freeToSellStat(a: ItemAnalysis): Stat {
   const u = a.item.sellUom;
   const { onHand, committed, available } = a.stock;
   return {
-    label: "Free to sell",
+    label: "Available for new orders",
     value: qtyText(Math.max(0, available), u),
     sub: `${Math.round(onHand).toLocaleString("en-US")} in stock, ${Math.round(committed).toLocaleString("en-US")} promised${
       available < 0 ? " (more than you have)" : ""
@@ -47,7 +48,7 @@ export function freeToSellStat(a: ItemAnalysis): Stat {
 
 export function runsOutStat(a: ItemAnalysis, asOf: ISODate): Stat {
   const r = a.projection.runOut;
-  if (r === null) return { label: "Runs out", value: "Not in the next 6 months", sub: "" };
+  if (r === null) return { label: "Runs out", value: `Not in the next ${horizonText(a.projection.days.length)}`, sub: "" };
   if (r <= asOf) {
     return { label: "Runs out", value: "Out now", sub: a.stock.available < 0 ? "promised more than you have" : "nothing left to sell" };
   }
@@ -69,9 +70,9 @@ export function alreadyOrderedStat(a: ItemAnalysis, asOf: ISODate): Stat {
 export function orderStat(a: ItemAnalysis, asOf: ISODate): Stat {
   const u = a.item.sellUom;
   const s = a.status;
-  const label = "Order this much";
+  const label = "Suggested order";
   if (a.primary === "handled") return { label, value: "Handled", sub: "you told the app you ordered it" };
-  if (a.primary === "older_stock") return { label, value: "None", sub: "selling the older stock first" };
+  if (a.primary === "older_stock") return { label, value: "None", sub: "sell the old stock first" };
   if (a.primary === "late_covered" || (a.order && s.callSupplier)) {
     return { label, value: "Call supplier", sub: "check on the late order first" };
   }
@@ -86,7 +87,7 @@ export function orderStat(a: ItemAnalysis, asOf: ISODate): Stat {
     return { label, value: "Too late to order", sub: `a new order would arrive ${approx(s.earliestArrival, asOf)}` };
   }
   if (s.orderByDate) return { label, value: "Not yet", sub: `order by about ${dateText(s.orderByDate, asOf)}` };
-  return { label, value: "Not yet", sub: "nothing needed for 6 months" };
+  return { label, value: "Not yet", sub: `nothing needed for ${horizonText(a.projection.days.length)}` };
 }
 
 // ---------- One-sentence summary and flags ----------
@@ -110,35 +111,36 @@ export function summary(a: ItemAnalysis, w: World): string {
     case "soon": {
       const dip = addDays(s.orderByDate!, a.leadDays);
       const when = a.primary === "now" ? "Order today" : `Order by ${dateText(s.orderByDate!, asOf)}`;
-      return `${when}: without a new order you drop below the least you want to keep ${approx(dip, asOf)}.`;
+      return `${when}: without a new order, by ${dateText(dip, asOf)} you’ll be below the least you want to keep.`;
     }
     case "older_stock":
-      return `Still holding ${qtyText(a.stock.pastLine, u)} with under six months left; no reorder while they sell.`;
+      return `${qtyText(a.stock.pastLine, u)} ${hasHave(a.stock.pastLine, u)} under 6 months left. Sell those before ordering more.`;
     case "handled": {
       const m = w.manualOrders.find((x) => x.itemCode === a.code);
-      return m?.qty ? `You've handled this: ${qtyText(m.qty, u)} arriving ${approx(m.eta, asOf)}.` : "You've handled this.";
+      if (m?.qty) return `You've handled this: ${qtyText(m.qty, u)} arriving ${approx(m.eta, asOf)}.`;
+      return "You've handled this. No amount was given, so nothing is counted as coming yet.";
     }
     case "ok": {
       if (a.projection.runOut) return `Covered until ${approx(a.projection.runOut, asOf)}${s.orderByDate ? `; order by about ${dateText(s.orderByDate, asOf)}` : ""}.`;
-      return "Covered for the next 6 months.";
+      return `Covered for the next ${horizonText(a.projection.days.length)}.`;
     }
     default:
       return "Hasn't sold in the last 8 weeks.";
   }
 }
 
-/** What to do about a Short item. */
-export function shortAction(a: ItemAnalysis): string | null {
+/** What to do about an item that runs out before a new order could arrive ("Short"). */
+export function shortAction(a: ItemAnalysis, asOf: ISODate): string | null {
   if (a.primary !== "short") return null;
   const steps: string[] = [];
   if (a.projection.nextArrival || a.latePos.length) steps.push("chase the shipment that's coming");
   if (a.stock.hold > 0) steps.push("check the quality hold");
-  steps.push("warn sales");
+  steps.push(`tell ${COMPANY.salesTeam} it’ll be short`);
   const text = steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps[steps.length - 1]}` : steps[0];
   const lead = a.order
-    ? `An order today only helps from ${dateText(a.status.earliestArrival, a.projection.days[0].date)}`
-    : "Ordering can't fix this in time";
-  return `${lead}: ${text}.`;
+    ? `An order today won’t arrive until ${dateText(a.status.earliestArrival, asOf)}`
+    : "Ordering can’t fix this in time";
+  return `${lead}. ${text[0].toUpperCase()}${text.slice(1)}.`;
 }
 
 export function flags(a: ItemAnalysis, w: World): Flag[] {
@@ -161,15 +163,15 @@ export function flags(a: ItemAnalysis, w: World): Flag[] {
 }
 
 /**
- * "Snoozed until Nov 30". The screen shows the item's latest note beside it, so a note
- * Dana wrote on an earlier snooze still shows when she snoozes again without one.
+ * "Hidden until Nov 30". The screen shows the item's latest note beside it, so a note
+ * Dana wrote when she last hid it still shows when she hides it again without one.
  */
 export function snoozeText(a: ItemAnalysis, w: World): string | null {
-  return a.snoozedUntil ? `Snoozed until ${dateText(a.snoozedUntil, w.asOf)}` : null;
+  return a.snoozedUntil ? `Hidden until ${dateText(a.snoozedUntil, w.asOf)}` : null;
 }
 
 /**
- * Dates the snooze controls offer. Worked out here from AS_OF_DATE, because the browser's
+ * Dates the "Hide for now" controls offer. Worked out here from AS_OF_DATE, because the browser's
  * own clock must never decide what "next Monday" is.
  */
 export function snoozeOptions(asOf: ISODate) {
@@ -181,6 +183,12 @@ export function snoozeOptions(asOf: ISODate) {
     earliest: addDays(asOf, 1),
     latest: addDays(asOf, 365),
   };
+}
+
+/** "You ordered 200 cases, arriving about Dec 7: Called Downeast" (says so when nothing is counted). */
+export function handledText(m: World["manualOrders"][number], u: ItemAnalysis["item"]["sellUom"], asOf: ISODate): string {
+  const what = m.qty ? `You ordered ${qtyText(m.qty, u)}, arriving ${approx(m.eta, asOf)}` : `You ordered it, due ${approx(m.eta, asOf)}; no amount given, so it isn’t counted as coming`;
+  return `${what}${m.note ? `: ${m.note}` : ""}`;
 }
 
 // ---------- Need to order ----------
@@ -204,11 +212,11 @@ export type NeedRow = {
   expectedOrders: { id: number; text: string }[];
   handled: { id: number; text: string }[];
   snoozedUntil: ISODate | null;
-  /** "Snoozed until Nov 30" */
+  /** "Hidden until Nov 30" */
   snoozeText: string | null;
-  /** Shown before "also show covered" / "show snoozed" are ticked. */
+  /** Shown before "also show covered" / "show hidden" are ticked. */
   shownByDefault: boolean;
-  /** Selling older stock: the row links to its entry under Too much, or getting old. */
+  /** Sell old stock first: the row links to its entry under Old or slow-moving stock. */
   linksToStuck: boolean;
   /** When an order placed today would land (the default date for "I've handled this"). */
   newOrderArrives: ISODate;
@@ -237,7 +245,7 @@ export function needRow(a: ItemAnalysis, w: World): NeedRow {
         }
       : null,
     summary: summary(a, w),
-    action: shortAction(a),
+    action: shortAction(a, asOf),
     flags: flags(a, w),
     stats: {
       freeToSell: freeToSellStat(a),
@@ -250,12 +258,7 @@ export function needRow(a: ItemAnalysis, w: World): NeedRow {
       id: e.id,
       text: `Expecting ${qtyText(e.qty, u)}${e.customer ? ` for ${e.customer}` : ""} by ${dateText(e.neededBy, asOf)}`,
     })),
-    handled: w.manualOrders
-      .filter((m) => m.itemCode === a.code)
-      .map((m) => ({
-        id: m.id,
-        text: `You ordered ${m.qty ? qtyText(m.qty, u) : "it"}, arriving ${approx(m.eta, asOf)}${m.note ? `: ${m.note}` : ""}`,
-      })),
+    handled: w.manualOrders.filter((m) => m.itemCode === a.code).map((m) => ({ id: m.id, text: handledText(m, u, asOf) })),
     snoozedUntil: a.snoozedUntil,
     snoozeText: snoozeText(a, w),
     shownByDefault: a.primary !== "ok" && a.snoozedUntil === null,
@@ -264,12 +267,14 @@ export function needRow(a: ItemAnalysis, w: World): NeedRow {
   };
 }
 
-// ---------- Too much, or getting old ----------
+// ---------- Old or slow-moving stock ----------
 
+/** Why an item is on the list. The labels match stuckReasonLabel, so the row and the panel agree. */
 export const STUCK_KINDS = {
-  write_off: { label: "Write off", tone: "red" as Tone },
+  write_off: { label: "Old ZZ item", tone: "red" as Tone },
   not_selling: { label: "Not selling", tone: "grey" as Tone },
-  too_old: { label: "Getting too old", tone: "purple" as Tone },
+  too_old: { label: "Under 6 months left", tone: "purple" as Tone },
+  getting_old: { label: "Will reach 6 months left", tone: "purple" as Tone },
   expired: { label: "Already expired", tone: "red" as Tone },
 };
 export type StuckKind = keyof typeof STUCK_KINDS;
@@ -298,7 +303,8 @@ function stuckKind(a: ItemAnalysis): StuckKind {
   const r = a.stuck.byReason;
   if (a.item.status === "dead" || r.write_off) return "write_off";
   if (a.stuck.notSelling) return "not_selling";
-  if (r.too_old || r.getting_old) return "too_old";
+  if (r.too_old) return "too_old";
+  if (r.getting_old) return "getting_old";
   return "expired";
 }
 
@@ -373,14 +379,14 @@ export function stuckRow(a: ItemAnalysis, w: World): StuckRow {
     },
     // How long this pile would take to sell at the usual pace.
     cover: weekly > 0
-      ? { label: "Lasts", value: `${Math.round(total / weekly)} weeks`, sub: `at ${Math.round(weekly)} a week` }
-      : { label: "Lasts", value: "Not selling", sub: "" },
+      ? { label: "Time to sell", value: `${Math.round(total / weekly)} weeks`, sub: `at ${Math.round(weekly)} a week` }
+      : { label: "Time to sell", value: "Not selling", sub: "" },
     atRisk: { value: a.stuck.atRiskValue, label: money(a.stuck.atRiskValue), qty: qtyText(a.stuck.atRiskQty, u) },
     harbor: {
       qty: h.qty,
       pallets: h.pallets,
       rent: h.rent,
-      text: h.qty > 0 ? (h.rent !== null ? `${money(h.rent)} a month at Harbor` : `≈ ${h.pallets} ${h.pallets === 1 ? "pallet" : "pallets"} at Harbor`) : null,
+      text: h.qty > 0 ? (h.rent !== null ? `${money(h.rent)} a month at Harbor` : `about ${h.pallets} ${h.pallets === 1 ? "pallet" : "pallets"} at Harbor`) : null,
     },
     plan: w.stuckPlans.get(a.code) ?? null,
     flags: flags(a, w).filter((f) => f.kind === "high_returns"),
@@ -389,5 +395,5 @@ export function stuckRow(a: ItemAnalysis, w: World): StuckRow {
 }
 
 export function stuckReasonLabel(r: StuckReason): string {
-  return { write_off: "Write off", expired: "Already expired", too_old: "Under six months left", not_selling: "Not selling", getting_old: "Will reach six months left before it sells" }[r];
+  return { write_off: "Old ZZ item", expired: "Already expired", too_old: "Under 6 months left", not_selling: "Not selling", getting_old: "Will reach 6 months left before it sells" }[r];
 }

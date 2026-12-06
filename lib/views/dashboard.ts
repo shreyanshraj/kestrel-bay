@@ -88,7 +88,7 @@ export function buildDashboard(w: World, analyses: ItemAnalysis[]): Dashboard {
         pallets,
         rent,
         label: `${Math.round(cases).toLocaleString("en-US")} cases`,
-        sub: rent !== null ? `${money(rent)} a month in rent` : `≈ ${pallets} pallets (assuming ${s.cases_per_pallet} cases each)`,
+        sub: rent !== null ? `${money(rent)} a month in rent` : `about ${pallets} pallets (assuming ${s.cases_per_pallet} cases each)`,
       },
     },
     needToOrder,

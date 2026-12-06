@@ -77,16 +77,36 @@ export function arrivalsFrom(pos: PoView[], manual: EManualOrder[], asOf: ISODat
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-export type Booked = { date: ISODate; qty: number; ref: string };
+/**
+ * Promised demand. `extra` marks a big one-off order Dana expects: it comes on top of normal sales.
+ * Open customer orders are part of normal sales (the forecast already expects them).
+ */
+export type Booked = { date: ISODate; qty: number; ref: string; extra: boolean };
 
 /** Promised demand: open customer orders on their ship date, expected orders on their needed-by date. Past-due leaves today. */
 export function bookedFrom(sales: ESale[], expected: EExpectedOrder[], asOf: ISODate): Booked[] {
   const out: Booked[] = [];
   for (const s of sales) {
-    if (s.demandFlag === "open" && s.qty > 0) out.push({ date: maxDate(s.shipDate, asOf), qty: s.qty, ref: s.orderNo });
+    if (s.demandFlag === "open" && s.qty > 0) out.push({ date: maxDate(s.shipDate, asOf), qty: s.qty, ref: s.orderNo, extra: false });
   }
   for (const e of expected) {
-    if (e.qty > 0) out.push({ date: maxDate(e.neededBy, asOf), qty: e.qty, ref: `expected-${e.id}` });
+    if (e.qty > 0) out.push({ date: maxDate(e.neededBy, asOf), qty: e.qty, ref: `expected-${e.id}`, extra: true });
   }
   return out;
+}
+
+/**
+ * Why an order Dana recorded no longer counts, or null while it still does. Checked by the loader,
+ * since only a new export can change the answer:
+ * - in_stock: the stock count was taken on or after its arrival date, so it's already in the count;
+ * - in_bluetide: BlueTide has an order for the same item placed on or after the day she recorded it.
+ */
+export function manualOrderRetired(
+  m: Pick<EManualOrder, "itemCode" | "eta" | "placedOn">,
+  poLines: Pick<EPo, "itemCode" | "orderDate" | "status">[],
+  snapshotDate: ISODate | null,
+): "in_stock" | "in_bluetide" | null {
+  if (snapshotDate !== null && m.eta <= snapshotDate) return "in_stock";
+  if (poLines.some((p) => p.itemCode === m.itemCode && p.status !== "cancelled" && p.orderDate >= m.placedOn)) return "in_bluetide";
+  return null;
 }
