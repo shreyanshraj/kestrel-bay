@@ -10,7 +10,7 @@ It counts only stock that can really be sold and demand that is really demand, a
 "Today" is fixed at **Monday, November 16, 2026** (`AS_OF_DATE`). The app never reads the computer's clock for business logic, so the numbers are the same for everyone who opens it.
 
 **Live:** https://kestrel-bay-opal.vercel.app
-**Password:** `lK9jRRwHJfDnmfKEDyWp` (the browser asks for a username too; any username works)
+**Password:** sent over email for review (the browser asks for a username too; any username works)
 
 Notes, orders placed by phone and other inputs saved on the live site are kept in its database, so please don't use it to test anything destructive.
 
